@@ -38,10 +38,16 @@ def _update_dataframe(
 ) -> pd.DataFrame:
     if dataframe_to_update is not None:
         df_old = dataframe_to_update
-        pre_existing_keys = list(set(new_dataframe.keys()) & set(df_old.keys()))
+        pre_existing_keys = list(
+            set(new_dataframe.keys()) & set(df_old.keys())
+        )
         df_old = df_old.drop(columns=pre_existing_keys)
-        tests_df_merge = df_old.merge(new_dataframe, left_index=True, right_index=True)
-        if not dataframe_to_update["peak_idx"].equals(tests_df_merge["peak_idx"]):
+        tests_df_merge = df_old.merge(
+            new_dataframe, left_index=True, right_index=True
+        )
+        if not dataframe_to_update["peak_idx"].equals(
+            tests_df_merge["peak_idx"]
+        ):
             msg = "Mismatched 'peak_idx' between old and new dataframes."
             raise ValueError(msg)
         return tests_df_merge
@@ -71,7 +77,9 @@ class PeaksSet:
             peak_idxs = np.array([])
         peak_idxs = _check_array_like(peak_idxs, "peak_idxs")
 
-        self.peak_df = pd.DataFrame(data=peak_idxs, columns=pd.Index(["peak_idx"]))
+        self.peak_df = pd.DataFrame(
+            data=peak_idxs, columns=pd.Index(["peak_idx"])
+        )
         self.quality_values_df = pd.DataFrame(
             data=peak_idxs, columns=pd.Index(["peak_idx"])
         )
@@ -90,8 +98,21 @@ class PeaksSet:
         return str(self.peak_df)
 
     def keys(self) -> pd.Index:
-        """Return the column names of the peak DataFrame."""
+        """Return the column names of the peak dataframe."""
         return self.peak_df.keys()
+
+    def to_dict(self, export_time_data: bool = False) -> dict:
+        """Convert the PeaksSet object to a dictionary for JSON serialization."""
+        export_dict = {
+            "signal": self.signal,
+            "peak_df": self.peak_df,
+            "quality_values_df": self.quality_values_df,
+            "quality_outcomes_df": self.quality_outcomes_df,
+            "time_products": self.time_products,
+        }
+        if export_time_data:
+            export_dict["t_data"] = self.t_data
+        return export_dict
 
     def detect_on_offset(
         self,
@@ -125,8 +146,10 @@ class PeaksSet:
 
         match method:
             case "default" | "baseline_crossing":
-                (start_idxs, end_idxs, _, _, valid_list) = onoffpeak_baseline_crossing(
-                    self.signal, baseline, peak_idxs
+                (start_idxs, end_idxs, _, _, valid_list) = (
+                    onoffpeak_baseline_crossing(
+                        self.signal, baseline, peak_idxs
+                    )
                 )
 
             case "slope_extrapolation":
@@ -169,7 +192,9 @@ class PeaksSet:
           None: None
 
         """
-        self.quality_values_df = _update_dataframe(self.quality_values_df, tests_df_new)
+        self.quality_values_df = _update_dataframe(
+            self.quality_values_df, tests_df_new
+        )
 
     def evaluate_validity(self, tests_df_new: pd.DataFrame) -> None:
         """Evaluate the validity of the provided peak quality test results.
@@ -200,9 +225,22 @@ class PeaksSet:
         """
         valid_idxs = self.peak_df["valid"].to_numpy()
         self.peak_df = self.peak_df.loc[valid_idxs].reset_index(drop=True)
-        self.quality_outcomes_df = self.quality_outcomes_df.loc[valid_idxs].reset_index(
-            drop=True
+        self.quality_outcomes_df = self.quality_outcomes_df.loc[
+            valid_idxs
+        ].reset_index(drop=True)
+        self.quality_values_df = self.quality_values_df.loc[
+            valid_idxs
+        ].reset_index(drop=True)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "PeaksSet":
+        """Load the PeaksSet object from a dictionary."""
+        peak_set = cls(
+            signal=np.asarray(data["signal"]),
+            t_data=np.asarray(data["t_data"]),
         )
-        self.quality_values_df = self.quality_values_df.loc[valid_idxs].reset_index(
-            drop=True
-        )
+        peak_set.peak_df = data["peak_df"]
+        peak_set.quality_values_df = data["quality_values_df"]
+        peak_set.quality_outcomes_df = data["quality_outcomes_df"]
+        peak_set.time_products = data["time_products"]
+        return peak_set
