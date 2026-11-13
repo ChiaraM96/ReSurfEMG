@@ -196,6 +196,8 @@ class TimeSeries:
 
         Returns
         -------
+        Returns
+        -------
                 numpy.ndarray or tuple: Data of the selected signal type. May be a
                     numpy array or a tuple of two arrays for confidence interval
                     data (lower, upper).
@@ -834,7 +836,7 @@ class TimeSeries:
                 signal_io (tuple, optional): Tuple of (input_signal_key,
                     baseline_key). Default is (("env", "baseline"),).
                 kwargs: additional keyword arguments:
-                    "min_peak_di" (int): Minimum distance between
+                    "min_peak_distance_s" (int): Minimum distance between
                         breaths in samples
                     "subtract_baseline" (bool): Subtract baseline from signal
                         when detecting peaks. Default is False.
@@ -885,7 +887,7 @@ class TimeSeries:
             threshold=threshold,
             prominence_factor=prominence_factor,
             min_peak_width_s=min_peak_width_s,
-            min_breath_distance_s=min_breath_distance_s,
+            min_peak_distance_s=min_peak_distance_s,
             subtract_baseline=subtract_baseline,
         )
         peak_idxs = np.asarray(peak_idxs) + start_idx
