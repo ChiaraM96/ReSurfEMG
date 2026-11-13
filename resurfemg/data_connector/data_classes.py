@@ -194,7 +194,8 @@ class TimeSeries:
                 key (str): One of "raw", "filt", "clean", "env", "env_ci",
                     "baseline", or a custom signal type.
 
-        Returns:
+        Returns
+        -------
                 numpy.ndarray or tuple: Data of the selected signal type. May be a
                     numpy array or a tuple of two arrays for confidence interval
                     data (lower, upper).
@@ -222,7 +223,8 @@ class TimeSeries:
     def __iter__(self):
         """Iterate over the signal data types in the _y_data dictionary.
 
-        Returns:
+        Returns
+        -------
             iterator: Iterator over the signal data types.
         """
         return iter(self._y_data)
@@ -248,7 +250,8 @@ class TimeSeries:
                 signal_type (str, optional): One of "env", "clean", "filt", or
                     "raw".
 
-        Returns:
+        Returns
+        -------
                 numpy.ndarray: Data of the selected signal type.
         """
         # Use direct dict access for the raw signal since `self.__getitem__`
@@ -771,7 +774,7 @@ class TimeSeries:
     def set_peaks(
         self,
         peak_idxs: np.ndarray,
-        signal: np.ndarray | None,
+        signal: np.ndarray,
         peak_set_name: str,
         overwrite: bool = True,
     ) -> None:
@@ -783,7 +786,7 @@ class TimeSeries:
 
         Args:
                 peak_idxs (list[int] or numpy.ndarray): Peak indices.
-                signal (numpy.ndarray or None): Signal underlying the peaks.
+                signal (numpy.ndarray): Signal underlying the peaks.
                 peak_set_name (str): Key under which to store the PeaksSet.
                 overwrite (bool): Overwrite an existing PeaksSet. Default is
                     False.
@@ -805,6 +808,7 @@ class TimeSeries:
         end_idx: int | None = None,
         overwrite: bool = True,
         signal_io: tuple[tuple[str | None, str], ...] = (("env", "baseline"),),
+        **kwargs,
     ) -> None:
         """Find breath peaks in provided EMG envelope signal.
 
@@ -829,6 +833,12 @@ class TimeSeries:
                     False.
                 signal_io (tuple, optional): Tuple of (input_signal_key,
                     baseline_key). Default is (("env", "baseline"),).
+                kwargs: additional keyword arguments:
+                    "min_peak_di" (int): Minimum distance between
+                        breaths in samples
+                    "subtract_baseline" (bool): Subtract baseline from signal
+                        when detecting peaks. Default is False.
+
         """
         if signal_io[0][0] not in self._y_data:
             msg = f"Envelope ({signal_io[0][0]}) not yet defined."
@@ -850,6 +860,9 @@ class TimeSeries:
                 )
             )
 
+        min_peak_distance_s = int(kwargs.get("min_peak_distance_s", 1))
+        subtract_baseline = kwargs.get("subtract_baseline", False)
+
         if (end_idx is not None and end_idx > len(signal)) or start_idx > len(
             signal
         ):
@@ -862,6 +875,9 @@ class TimeSeries:
             raise ValueError(msg)
 
         min_peak_width_s = min_peak_width_s or self.param["fs"] // 5
+        min_peak_distance_s = min_peak_distance_s or int(
+            self.param["fs"] * 40 / 60
+        )
 
         peak_idxs = evt.detect_emg_breaths(
             signal[start_idx:end_idx],
@@ -869,6 +885,8 @@ class TimeSeries:
             threshold=threshold,
             prominence_factor=prominence_factor,
             min_peak_width_s=min_peak_width_s,
+            min_breath_distance_s=min_breath_distance_s,
+            subtract_baseline=subtract_baseline,
         )
         peak_idxs = np.asarray(peak_idxs) + start_idx
         self.set_peaks(
@@ -1220,11 +1238,12 @@ class TimeSeries:
             colors, "tab:red"
         )
         peak_marker, start_marker, end_marker = get_color_marker(markers, "*")
+        if axes is None:
+            _, axes = plt.subplots()
         axes_arr = np.atleast_1d(cast("Any", axes))
         if len(axes_arr) == 1 and len(x_vals_peak) > 1:
-            axes = np.matlib.repmat(
-                cast("Any", axes), len(x_vals_peak), 1
-            ).flatten()
+            # Plot all markers in the single provided axis
+            axes_arr = np.repeat(axes_arr, len(x_vals_peak))
         for axis, x_peak, y_peak, x_start, y_start, x_end, y_end in zip(
             axes_arr,
             x_vals_peak,
@@ -1666,10 +1685,12 @@ class TimeSeriesGroup:
                 is also None, all channels are selected.
             default: Channel keys to fall back to when ``channels`` is None.
 
-        Returns:
+        Returns
+        -------
             list: Validated channel keys.
 
-        Raises:
+        Raises
+        ------
             ValueError: If ``channels`` has an unsupported type or contains a
                 key that is not a valid channel.
         """
@@ -1917,7 +1938,8 @@ class TimeSeriesGroup:
                 signal_io (tuple, optional): Tuple where the first element is the
                     input signal type. Default is (None,).
 
-        Returns:
+        Returns
+        -------
                 numpy.ndarray: 2D array of shape (n_channels, n_samples).
         """
         if channel_idxs is None:
@@ -2049,6 +2071,7 @@ class EmgDataGroup(TimeSeriesGroup):
         "get_ecg_peaks",
         "gating",
         "wavelet_denoising",
+        "detect_emg_breaths",
     ]
 
     def __init__(
@@ -2132,6 +2155,23 @@ class EmgDataGroup(TimeSeriesGroup):
             **kwargs,
         ) -> None:
             """Remove ECG artefacts from the indicated channels with wavelets."""
+
+        ...
+
+        def detect_emg_breaths(
+            self,
+            threshold: int = 0,
+            prominence_factor: float = 0.5,
+            min_peak_width_s: int | None = None,
+            peak_set_name: str = "breaths",
+            start_idx: int = 0,
+            end_idx: int | None = None,
+            overwrite: bool = True,
+            signal_io: tuple[tuple[str | None, str], ...] = (
+                ("env", "baseline"),
+            ),
+        ) -> None:
+            """Detect EMG breaths in the indicated channels."""
 
         ...
 
@@ -2360,7 +2400,8 @@ class VentilatorDataGroup(TimeSeriesGroup):
             **kwargs: Additional keyword arguments passed to the peak detection
                 function.
 
-        Returns:
+        Returns
+        -------
             None
         """
         channel_key_i = (
@@ -2406,7 +2447,9 @@ class VentilatorDataGroup(TimeSeriesGroup):
             threshold_new=kwargs.get("threshold_new"),
             prominence_new=kwargs.get("prominence_new"),
         )
-
+        # detect_ventilator_breath returns indices relative to start_idx;
+        # convert them to indices in the full signal.
+        peak_idxs = np.asarray(peak_idxs) + kwargs["start_idx"]
         # Store peaks in the same signal
         for _channel_key in channel_keys_o:
             self.channels[_channel_key].set_peaks(

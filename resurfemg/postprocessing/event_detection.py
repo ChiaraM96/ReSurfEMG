@@ -367,6 +367,8 @@ def detect_emg_breaths(
     threshold=0,
     prominence_factor=0.5,
     min_peak_width_s=1,
+    min_peak_distance_s=1,
+    subtract_baseline=False,
 ):
     """Identify the electrophysiological breaths from the EMG envelope and return
     an array breath peak indices. Input of baseline threshold, peak prominence
@@ -384,6 +386,11 @@ def detect_emg_breaths(
     :type prominence_factor: ~float
     :param min_peak_width_s: required width of peak in samples
     :type min_peak_width_s: ~int
+    :param min_peak_distance_s: required minimum distance between peaks in samples
+    :type min_peak_distance_s: ~int
+    :param subtract_baseline: whether to subtract the baseline from the EMG
+    envelope before peak detection
+    :type subtract_baseline: ~bool
 
     :returns peak_idxs: list of EMG breath peak indices
     :rtype peak_idxs: list[int]
@@ -397,10 +404,11 @@ def detect_emg_breaths(
         + np.nanpercentile(emg_env_delta, 50)
     )
     peak_idxs, _ = scipy.signal.find_peaks(
-        emg_env,
+        emg_env_delta if subtract_baseline else emg_env,
         height=threshold,
         prominence=prominence,
         width=min_peak_width_s,
+        distance=min_peak_distance_s,
     )
 
     return peak_idxs
