@@ -2151,6 +2151,8 @@ class EmgDataGroup(TimeSeriesGroup):
 
         def detect_emg_breaths(
             self,
+            channel_idxs: list[int] | np.ndarray | None = None,
+            *,
             threshold: int = 0,
             prominence_factor: float = 0.5,
             min_peak_width_s: int | None = None,
@@ -2161,6 +2163,7 @@ class EmgDataGroup(TimeSeriesGroup):
             signal_io: tuple[tuple[str | None, str], ...] = (
                 ("env", "baseline"),
             ),
+            min_peak_distance_s: int | None = None,
         ) -> None:
             """Detect EMG breaths in the indicated channels."""
 
@@ -2275,14 +2278,26 @@ class VentilatorDataGroup(TimeSeriesGroup):
         self.p_vent_idx: int | None = next(
             (
                 labels.index(label)
-                for label in ["Paw", "Pvent"]
+                for label in ["Paw", "Pvent", "P"]
                 if label in labels
             ),
             None,
         )
-        self.f_idx: int | None = labels.index("F") if "F" in labels else None
-        self.v_vent_idx: int | None = (
-            labels.index("Vvent") if "Vvent" in labels else None
+        self.f_idx: int | None = next(
+            (
+                labels.index(label)
+                for label in ["F", "Flow", "Fvent"]
+                if label in labels
+            ),
+            None,
+        )
+        self.v_vent_idx: int | None = next(
+            (
+                labels.index(label)
+                for label in ["V", "Vvent"]
+                if label in labels
+            ),
+            None,
         )
 
         if self.p_vent_idx is not None:
