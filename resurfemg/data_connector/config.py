@@ -26,13 +26,19 @@ BUF_SIZE = 65536
 def convert_to_os_path(
     path: str,
 ) -> str:
-    """This function converts a path to a os readable path.
+    """LEGACY - Convert a path to an OS-readable path.
 
-    Args:
-        path(str): The path to convert.
+    Parameters
+    ----------
+    path : str
+        The path to convert.
 
-    Returns:
-        str: The converted path.
+
+    Returns
+    -------
+    path_converted : str
+        The converted path.
+
     """
     return path.replace(os.sep if os.altsep is None else os.altsep, os.sep)
 
@@ -42,7 +48,7 @@ def find_project_root(
     marker_file: str | None = None,
     prefer_build_markers: bool = True,
 ) -> Path | None:
-    """Walks upward from `current_dir` to find a plausible Python project root.
+    """Walk upward from `current_dir` to find a plausible Python project root.
 
     Returns the path if found, else None. If `marker_file` is provided,
     it is uses the `marker_file` in favor of looking for standard build/
@@ -52,14 +58,22 @@ def find_project_root(
     Pipfile, requirements.txt, tox.ini
     VCS-markers: .git
 
-    Args:
-        current_dir (Path): The directory to start searching from.
-        marker_file (Optional[str]): Look for a specific marker file.
-        prefer_build_markers (bool): Whether to prefer build markers over VCS
-            markers.
+    Parameters
+    ----------
+    current_dir : Path
+        The directory to start searching from.
+    marker_file : str, optional
+        Look for a specific marker file.
+    prefer_build_markers : bool, optional, default=True
+        Whether to prefer build markers over VCS
+        markers.
 
-    Returns:
-        Optional[Path]: The absolute path to the root directory of the repository.
+    Returns
+    -------
+    candidate_by_priority : Path | None
+        The absolute path to the root directory of the repository, or None if
+        not found.
+
     """
     if isinstance(current_dir, str):
         current_dir = Path(current_dir)
@@ -132,6 +146,7 @@ class Config:
     - print(config.usage()): instructions on where to create a config file.
     - print(config.config_file_help()): details on the config file structure.
     -----------------------------------------------------------------------
+
     """
 
     required_directories: ClassVar[list[str]] = ["root_data"]
@@ -142,19 +157,25 @@ class Config:
         configure: bool = False,
         verbose: bool = False,
         force: bool = False,
-    ):
+    ) -> None:
         """Initialize the Config object.
 
-        Args:
-            location (Path | None): Path to the configuration file. If None, default
-                locations will be searched.
-            configure (bool): If True, a new configuration file will be created at the
-                first available location. Default is False.
-            verbose (bool): If True, prints the loaded configuration. Default is False.
-            force (bool): If True, any existing configuration file will be overwritten.
-                Default is False.
+        Parameters
+        ----------
+        location : Path, optional
+             Path to the configuration file.
+             If None, default locations will be searched.
+        configure : bool, optional, default = False
+            If True, a new configuration file will be created at the first
+            available location. Default is False.
+        verbose : bool, optional, default = False
+            If True, prints the loaded configuration. Default is False.
+        force : bool, optional, default = False
+            If True, any existing configuration file will be overwritten.
+            Default is False.
 
-        Raises:
+        Raises
+        ------
             ValueError: If the configuration file is not found.
         """
         self._raw: dict[str, str]
@@ -181,7 +202,12 @@ class Config:
 
         Provide feedback if the paths are not configured or not configured
         correctly. It contains instructions on how to configure the paths.
-        -----------------------------------------------------------------------
+
+        Returns
+        -------
+        usage_instructions : str
+            Instructions on how to configure the paths.
+
         """
         return textwrap.dedent(
             """
@@ -214,7 +240,14 @@ class Config:
         ).format("\n".join(str(path) for path in self.default_locations))
 
     def config_file_help(self) -> str:
-        """This function provides help on how to set up the configuration file."""
+        """Provide help on how to set up the configuration file.
+
+        Returns
+        -------
+        help_text : str
+            Instructions on how to set up the configuration file.
+
+        """
         return textwrap.dedent(
             """
             The contents of "config.json" should specify at least the
@@ -238,15 +271,20 @@ class Config:
         ).format("/path/to/storage")
 
     def get_default_layout(self) -> dict:
-        """This function returns the default layout of the configuration file.
+        """Return the default layout of the configuration file.
 
-        Returns:
-            dict: The default layout of the configuration file.
+        Returns
+        -------
+        default_layout : dict
+            The default layout of the configuration file.
+
         """
         if self.repo_root is not None:
             # In the ResurfEMG project, the test data is stored in ./test_data
             test_path = self.repo_root / "test_data"
-            test_data_path = str(test_path) if test_path.is_dir() else "{}/test_data"
+            test_data_path = (
+                str(test_path) if test_path.is_dir() else "{}/test_data"
+            )
             self.default_locations = (
                 Path.cwd() / "config.json",
                 self.repo_root / "config.json",
@@ -269,7 +307,9 @@ class Config:
             "output_data": "{}/output",
         }
 
-    def load(self, location: Path | None = None, verbose: bool = False) -> Path:
+    def load(
+        self, location: Path | None = None, verbose: bool = False
+    ) -> Path:
         """Load the configuration file.
 
         This function loads the configuration file. If no location is specified
@@ -279,18 +319,30 @@ class Config:
         - /etc/resurfemg/config.json
         - PROJECT_ROOT/config.json.
 
-        Args:
-            location (Path | None): The location of the configuration file. If None,
-                default locations will be searched.
-            verbose (bool): If True, prints the loaded configuration. Default is False.
+        Parameters
+        ----------
+        location : Path, optional
+            The location of the configuration file. If None,
+            default locations will be searched.
+        verbose : bool, optional, default = False
+            If True, prints the loaded configuration. Default is False.
 
-        Returns:
-            Path: The path of the loaded configuration file.
+        Returns
+        -------
+        loaded_config_path : Path
+            The path of the loaded configuration file.
 
-        Raises:
-            ValueError: If the configuration file is not found.
+        Raises
+        ------
+        ValueError
+            If the configuration file is not found.
+
         """
-        locations = [Path(location)] if location is not None else self.default_locations
+        locations = (
+            [Path(location)]
+            if location is not None
+            else self.default_locations
+        )
         _failed_paths = []
         for _path in locations:
             try:
@@ -320,11 +372,17 @@ class Config:
         Optional directories missing from the config file are back-filled from
         the default layout relative to "root_data".
 
-        Args:
-            _path (Path): Path of the loaded configuration file.
+        Parameters
+        ----------
+        _path : Path
+            Path of the loaded configuration file.
 
-        Raises:
-            ValueError: If a required directory is missing from the config file.
+
+        Raises
+        ------
+        ValueError
+            If a required directory is missing from the config file.
+
         """
         # Check if user specified all required directories.
         for directory in self.required_directories:
@@ -365,14 +423,21 @@ class Config:
         This function validates the configuration file. It checks if the
         required directories exist.
 
-        Args:
-            _path (Path): Path of the loaded configuration file.
-            force (bool): If True, create the required directories if they do not exist.
+        Parameters
+        ----------
+        _path : Path
+            Path of the loaded configuration file.
+        force : bool, optional, default = False
+            If True, create the required directories if they do not exist.
 
-        Raises:
-            FileNotFoundError: If the configuration file is not found.
-            NotADirectoryError: If a required directory points to a file,
-                not a directory.
+        Raises
+        ------
+        FileNotFoundError
+            If the configuration file is not found.
+        NotADirectoryError
+            If a required directory points to a file,
+            not a directory.
+
         """
         for req_dir in self.required_directories:
             dir_path = self._loaded[req_dir]
@@ -381,28 +446,33 @@ class Config:
             if dir_path.exists():
                 msg = (
                     f'Required directory "{req_dir}" points to a file, not a '
-                    f"directory:\n {dir_path}\nEdit the config file at:\n {_path}\n"
+                    f"directory:\n {dir_path}\n"
+                    f"Edit the config file at:\n {_path}\n"
                 )
                 raise NotADirectoryError(msg)
             if force:
                 dir_path.mkdir(parents=True, exist_ok=True)
-                print(f"Created required directory at:\n {req_dir}: {dir_path}\n")
+                print(
+                    f"Created required directory at:\n {req_dir}: {dir_path}\n"
+                )
                 continue
             msg = " ".join(
                 [
-                    f"Required directory '{req_dir}' specified in the config file",
-                    "does not exist. ",
+                    f"Required directory '{req_dir}' specified in ",
+                    "the config file does not exist. ",
                     "Create it yourself or re-run with `force=True` to create",
                     f"it at:\n {dir_path}\nAlternatively,",
                     f"edit the config file at:\n {_path}\n",
                 ]
             )
             raise FileNotFoundError(
-                "\n".join(textwrap.fill(line, width=79) for line in msg.splitlines())
+                "\n".join(
+                    textwrap.fill(line, width=79) for line in msg.splitlines()
+                )
             )
 
     def print_config(self) -> None:
-        """This function prints the current configuration."""
+        """Print the current configuration."""
         print(79 * "-")
         print(f"  {'Name': <15}\t{'Path': <50}")
         print(79 * "-")
@@ -425,17 +495,24 @@ class Config:
                 " according to default path."
             )
 
-    def get_directory(self, directory: str, value: Path | None = None) -> Path | None:
+    def get_directory(
+        self, directory: str, value: Path | None = None
+    ) -> Path | None:
         """Return a directory from the configuration.
 
-        Args:
-            directory (str): Name of the directory, e.g. "output_data".
-            value (Path, optional): Fallback returned if the directory is not
-                configured. Default is None.
+        Parameters
+        ----------
+        directory : str
+            The name of the directory to return.
+        value : Path, optional
+            The default value to return if the directory is not found.
 
-        Returns:
+        Returns
+        -------
+        type
             Path | None: The configured directory, or ``value`` if it is not
-                configured.
+            configured.
+
         """
         if directory in self._loaded:
             return self._loaded[directory]
@@ -447,28 +524,41 @@ class Config:
         return value
 
     def get_config(self) -> dict[str, Path]:
-        """This function returns the configuration file.
+        """Return the configuration file.
 
-        Returns:
-            dict: The configuration file.
+        Returns
+        -------
+        config_file : dict
+            The configuration file.
+
         """
         return self._loaded
 
-    def setup_config(self, location: Path | None = None, force: bool = False) -> Path:
-        """This function sets up the configuration file.
+    def setup_config(
+        self, location: Path | None = None, force: bool = False
+    ) -> Path:
+        """Set up the configuration file.
 
         It creates a config file from an example file if it does not exist.
 
-        Args:
-            location (Path | None): The location of the configuration file.
-            force (bool): Whether to overwrite the existing configuration file.
+        Parameters
+        ----------
+        location : Path, optional
+            The location of the configuration file.
+        force : bool, optional, default = False
+            Whether to overwrite the existing configuration file.
 
-        Returns:
-            Path: The path to the configuration file.
+        Returns
+        -------
+        config_path : Path
+            The path to the configuration file.
+
         """
         if location is not None:
             location = location.resolve()
-            base_path = location.parent if location.name == "config.json" else location
+            base_path = (
+                location.parent if location.name == "config.json" else location
+            )
         elif self.repo_root is not None:
             base_path = self.repo_root
         else:
@@ -477,14 +567,22 @@ class Config:
         self.create_config_from_example(base_path, force=force)
         return base_path / "config.json"
 
-    def create_config_from_example(self, location: Path, force: bool = False) -> None:
-        """This function creates a config file from an example file.
+    def create_config_from_example(
+        self, location: Path, force: bool = False
+    ) -> None:
+        """Create a config file from an example file.
 
-        Args:
-            location (Path): The location where the config file will be created.
-            force (bool): Whether to overwrite the existing configuration file.
+        Parameters
+        ----------
+        location : Path
+            The location where the config file will be created.
+        force : bool, optional, default = False
+            Whether to overwrite the existing configuration file.
+
         """
-        example_path = files("resurfemg").joinpath("data_connector/config_example.json")
+        example_path = files("resurfemg").joinpath(
+            "data_connector/config_example.json"
+        )
         config_path = location / "config.json"
         if config_path.is_file() and not force:
             msg = (
@@ -508,13 +606,20 @@ def hash_it_up_right_all(
     Hashing function to check files are not corrupted or to assure
     files are changed. This function hashes all files in a directory.
     -----------------------------------------------------------------------
-    :param origin_directory: The string of the directory with files to hash
-    :type origin_directory: str
-    :param file_extension: File extension
-    :type file_extension: str
 
-    :returns df: The hash values of the files
-    :rtype df: pandas.DataFrame
+    Parameters
+    ----------
+    origin_directory : str
+        The string of the directory with files to hash
+    file_extension : str
+        File extension
+
+
+    Returns
+    -------
+    df : pandas.DataFrame
+        df: The hash values of the files
+
     """
     hash_list = []
     file_names = []

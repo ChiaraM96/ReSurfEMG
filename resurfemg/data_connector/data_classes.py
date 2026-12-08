@@ -2304,6 +2304,94 @@ class EmgDataGroup(TimeSeriesGroup):
             )
             self.ecg_idx = None
 
+    if TYPE_CHECKING:
+
+        def filter_emg(
+            self,
+            channel_idxs: list[int] | np.ndarray | None = None,
+            *,
+            signal_io: tuple[str, str] = ("raw", "filt"),
+            hp_cf: float = 20.0,
+            lp_cf: float = 500.0,
+            order: int = 3,
+            **kwargs,
+        ) -> None:
+            """Apply EMG band-pass filtering to the indicated channels."""
+
+        ...
+
+        def get_ecg_peaks(
+            self,
+            channel_idxs: list[int] | np.ndarray | None = None,
+            *,
+            ecg_raw: np.ndarray | None = None,
+            bp_filter: bool = True,
+            overwrite: bool = True,
+            name: str = "ecg",
+        ) -> None:
+            """Detect and store ECG peaks for the indicated channels."""
+
+        ...
+
+        def gating(
+            self,
+            channel_idxs: list[int] | np.ndarray | None = None,
+            *,
+            signal_io: tuple[str, str] = ("filt", "clean"),
+            ecg_peakset_name: str = "ecg",
+            gate_width_samples: int | None = None,
+            fill_method: int = 3,
+            **kwargs,
+        ) -> None:
+            """Remove ECG artefacts from the indicated channels using gating."""
+
+        ...
+
+        def wavelet_denoising(
+            self,
+            channel_idxs: list[int] | np.ndarray | None = None,
+            *,
+            signal_io: tuple[str, str] = ("filt", "clean"),
+            ecg_peakset_name: str = "ecg",
+            n: int | None = None,
+            fixed_threshold: float | None = None,
+            **kwargs,
+        ) -> None:
+            """Remove ECG artefacts from the indicated channels with wavelets."""
+
+        ...
+
+        def detect_emg_breaths(
+            self,
+            channel_idxs: list[int] | np.ndarray | None = None,
+            *,
+            threshold: int = 0,
+            prominence_factor: float = 0.5,
+            min_peak_width_s: int | None = None,
+            peak_set_name: str = "breaths",
+            start_idx: int = 0,
+            end_idx: int | None = None,
+            overwrite: bool = True,
+            signal_io: tuple[tuple[str | None, str], ...] = (
+                ("env", "baseline"),
+            ),
+            min_peak_distance_s: int | None = None,
+        ) -> None:
+            """Detect EMG breaths in the indicated channels."""
+
+        ...
+
+    def set_ecg_idx(self, ecg_idx: int | str) -> None:
+        """Set the ECG channel index in the group.
+
+        Args:
+                ecg_idx (int or str): ECG channel index or label.
+        """
+        if isinstance(ecg_idx, int):
+            self.ecg_idx = ecg_idx
+        elif isinstance(ecg_idx, str):
+            self.ecg_idx = self.labels.index(ecg_idx)
+
     def _check_ecg_future_warning(
         self, channel_idxs: list[int] | np.ndarray | None, kwargs: dict
     ) -> None:
@@ -2498,14 +2586,26 @@ class VentilatorDataGroup(TimeSeriesGroup):
         self.p_vent_idx: int | None = next(
             (
                 labels.index(label)
-                for label in ["Paw", "Pvent"]
+                for label in ["Paw", "Pvent", "P"]
                 if label in labels
             ),
             None,
         )
-        self.f_idx: int | None = labels.index("F") if "F" in labels else None
-        self.v_vent_idx: int | None = (
-            labels.index("Vvent") if "Vvent" in labels else None
+        self.f_idx: int | None = next(
+            (
+                labels.index(label)
+                for label in ["F", "Flow", "Fvent"]
+                if label in labels
+            ),
+            None,
+        )
+        self.v_vent_idx: int | None = next(
+            (
+                labels.index(label)
+                for label in ["V", "Vvent"]
+                if label in labels
+            ),
+            None,
         )
 
         if self.p_vent_idx is not None:
