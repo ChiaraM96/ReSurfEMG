@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike, NDArray
 
 
 class Range(NamedTuple):
@@ -43,8 +44,8 @@ class Range(NamedTuple):
 
         Returns
         -------
-        bool
-            True` if this range intersects another range
+        intersects : bool
+            `True` if this range intersects another range
 
         """
         return (
@@ -66,7 +67,7 @@ class Range(NamedTuple):
 
         Returns
         -------
-        bool
+        precedes : bool
             True` if this range strictly precedes another range
 
         """
@@ -77,7 +78,7 @@ class Range(NamedTuple):
 
         Returns
         -------
-        slice
+        slice : slice
             A slice with its start set to this range's start and end set
             to this range's end
 
@@ -85,7 +86,7 @@ class Range(NamedTuple):
         return slice(*map(int, self))  # maps whole tuple set
 
 
-def zero_one_for_jumps_base(array: np.ndarray, cut_off: float) -> list:
+def zero_one_for_jumps_base(array: ArrayLike, cut_off: float) -> list:
     """Make an array binary (0, 1) based on a cut-off value.
 
     This function takes an array and makes it binary (0, 1) based
@@ -94,7 +95,7 @@ def zero_one_for_jumps_base(array: np.ndarray, cut_off: float) -> list:
 
     Parameters
     ----------
-    array : numpy.ndarray
+    array : ArrayLike
         An array
     cut_off : float
         The number defining a cut-off line for binarization
@@ -102,16 +103,16 @@ def zero_one_for_jumps_base(array: np.ndarray, cut_off: float) -> list:
 
     Returns
     -------
-    list
-        A list of 0s and 1s representing the binarized array.
+    array_list: list
+        Binarized list that can be turned into array
 
     """
-    return [int(i >= cut_off) for i in array]
+    return [int(i >= cut_off) for i in np.asarray(array)]
 
 
 def slices_slider(
-    array_sample: np.ndarray, slice_len: int
-) -> Generator[np.ndarray, None, None]:
+    array_sample: ArrayLike, slice_len: int
+) -> Generator[NDArray[np.float64], None, None]:
     """Produce continuous sequential slices of an array.
 
     This function produces continuous sequential slices over an
@@ -123,7 +124,7 @@ def slices_slider(
 
     Parameters
     ----------
-    array_sample : numpy.ndarray
+    array_sample : ArrayLike
         array containing the signal
     slice_len : int
         the length of window on the array
@@ -131,17 +132,18 @@ def slices_slider(
 
     Yelds
     -----
-    numpy.ndarray
-        Actually yields, no return
+    NDArray[np.float64]
+        Sequential slices of an array
 
     """
+    array_sample = np.asarray(array_sample)
     for i in range(len(array_sample) - slice_len + 1):
         yield array_sample[i : i + slice_len]
 
 
 def slices_jump_slider(
-    array_sample: np.ndarray, slice_len: int, jump: int
-) -> Generator[np.ndarray, None, None]:
+    array_sample: ArrayLike, slice_len: int, jump: int
+) -> Generator[NDArray[np.float64], None, None]:
     """Produce sequential slices of an array separated by a jump.
 
     This function produces continuous sequential slices over an
@@ -151,7 +153,7 @@ def slices_jump_slider(
 
     Parameters
     ----------
-    array_sample : numpy.ndarray
+    array_sample : ArrayLike
         array containing the signal
     slice_len : int
         the length of window on the array
@@ -161,15 +163,16 @@ def slices_jump_slider(
 
     Yelds
     -----
-    numpy.ndarray
-        Actually yields, no return
+    NDArray[np.float64]
+        Sequential slices of an array separated by a jump
 
     """
+    array_sample = np.asarray(array_sample)
     for start in range(0, len(array_sample) - slice_len + 1, jump):
         yield array_sample[start : start + slice_len]
 
 
-def ranges_of(array: np.ndarray) -> tuple:
+def ranges_of(array: ArrayLike) -> tuple:
     """Compute the ranges of a binary array.
 
     This function is made to work with :class:`Range` class objects, such
@@ -178,16 +181,16 @@ def ranges_of(array: np.ndarray) -> tuple:
 
     Parameters
     ----------
-    array : numpy.ndarray
-        array
+    array : ArrayLike
+        Input array
 
 
     Returns
     -------
-    tuple
-        range_return
-
+    range_return : tuple
+        tuple of ranges
     """
+    array = np.asarray(array)
     marks = np.logical_xor(array[1:], array[:-1])
     boundaries = np.hstack(
         (np.zeros(1), np.where(marks != 0)[0], np.zeros(1) + len(array) - 1)
@@ -201,7 +204,7 @@ def ranges_of(array: np.ndarray) -> tuple:
     )
 
 
-def intersections(left: list, right: list) -> list:
+def intersections(left: list[Range], right: list[Range]) -> list[Range]:
     """Compute the intersection of two lists of ranges.
 
     This function works over two arrays, `left` and
@@ -220,7 +223,7 @@ def intersections(left: list, right: list) -> list:
     Returns
     -------
     result: List[Range]
-        result: Ranges from the left that intersect ranges from the right.
+        Ranges from the left that intersect ranges from the right.
 
     """
     i, j = 0, 0
@@ -239,7 +242,7 @@ def intersections(left: list, right: list) -> list:
     return result
 
 
-def raw_overlap_percent(signal1: np.ndarray, signal2: np.ndarray) -> float:
+def raw_overlap_percent(signal1: ArrayLike, signal2: ArrayLike) -> float:
     """Compute the raw overlap percentage between two binary signals.
 
     This function takes two binary 0 or 1 signal arrays and gives
@@ -247,19 +250,20 @@ def raw_overlap_percent(signal1: np.ndarray, signal2: np.ndarray) -> float:
 
     Parameters
     ----------
-    signal1 : numpy.ndarray
+    signal1 : ArrayLike
         Binary signal 1
-    rsignal2 : numpy.ndarray
+    signal2 : ArrayLike
         Binary signal 2
-    signal2 : np.ndarray
 
 
     Returns
     -------
     _raw_overlap_percent: float
-        _raw_overlap_percent: Raw overlap percent
+        Raw overlap percent
 
     """
+    signal1 = np.asarray(signal1)
+    signal2 = np.asarray(signal2)
     if len(signal1) != len(signal2):
         print("Warning: length of arrays is not matched")
         longer_signal_len = np.max([len(signal1), len(signal2)])
@@ -282,9 +286,8 @@ def merge(left: list, right: list) -> list:
 
     Returns
     -------
-    type
-        output: Merged lists
-        :rtpe output: List
+    output : list
+        Merged lists
 
     """
     # Initialize an empty list output that will be populated
@@ -316,8 +319,8 @@ def merge(left: list, right: list) -> list:
 
 
 def scale_arrays(
-    array: np.ndarray, maximum: float, minimum: float
-) -> np.ndarray:
+    array: ArrayLike, maximum: float, minimum: float
+) -> NDArray[np.float64]:
     """Scale arrays to a maximum and minimum value.
 
     This function will scale all arrays along the vertical axis to have an
@@ -326,7 +329,7 @@ def scale_arrays(
 
     Parameters
     ----------
-    array : numpy.ndarray
+    array : ArrayLike
         Original signal array with any number iflayers
     maximum : float
         the absolute maximum below which the new array exists
@@ -336,16 +339,17 @@ def scale_arrays(
 
     Returns
     -------
-    reformed: ~numpy.ndarray
-        reformed: a new array with absolute max of maximum
+    reformed: NDArray[np.float64]
+        a new array with absolute max of maximum
 
     """
+    array = np.asarray(array)
     return np.interp(array, (array.min(), array.max()), (maximum, minimum))
 
 
 def delay_embedding(
-    data: np.ndarray, emb_dim: int, lag: int = 1
-) -> np.ndarray:
+    data: ArrayLike, emb_dim: int, lag: int = 1
+) -> NDArray[np.float64]:
     """Perform a time-delay embedding of a time series.
 
     The following code is adapted from openly licensed code written by
@@ -355,7 +359,7 @@ def delay_embedding(
 
     Parameters
     ----------
-    data : array
+    data : ArrayLike
         array-like
     emb_dim : int
         the embedded dimension
@@ -364,8 +368,8 @@ def delay_embedding(
 
     Returns
     -------
-    matrix_vectors: ~nd.array
-        matrix_vectors: the embedded vectors
+    matrix_vectors: NDArray[np.float64]
+        the embedded vectors
 
     """
     data = np.asarray(data)
@@ -382,7 +386,7 @@ def delay_embedding(
     return data[indices]
 
 
-def save_preprocessed(array: np.ndarray, out_fname: str, force: bool) -> None:
+def save_preprocessed(array: ArrayLike, out_fname: str, force: bool) -> None:
     """Save preprocessed arrays to a file.
 
     This function is written to be called by the cli module.
@@ -391,18 +395,12 @@ def save_preprocessed(array: np.ndarray, out_fname: str, force: bool) -> None:
 
     Parameters
     ----------
-    array : nd.array
+    array : ArrayLike
         array to be stored
     out_fname : str
         output file name
     force : bool
         force writing the file
-
-
-    Returns
-    -------
-    None
-        None
 
     """
     if not force and Path(out_fname).is_file():
@@ -413,8 +411,8 @@ def save_preprocessed(array: np.ndarray, out_fname: str, force: bool) -> None:
 
 
 def derivative(
-    signal: np.ndarray, fs: int, window_s: int | None = None
-) -> np.ndarray:
+    signal: ArrayLike, fs: int, window_s: int | None = None
+) -> NDArray[np.float64]:
     """Calculate the first derivative of a signal.
 
     This function calculates the first derivative of a signal. If
@@ -423,8 +421,8 @@ def derivative(
 
     Parameters
     ----------
-    signal : numpy.ndarray
-        signal to calculate the derivate over
+    signal : ArrayLike
+        The input signal for which to calculate the derivative.
     fs : int
         sampling rate
     window_s : int
@@ -432,15 +430,18 @@ def derivative(
 
     Returns
     -------
-    dsignal_dt: ~numpy.ndarray
-        dsignal_dt: The 1st derivative of the signal length len(signal)-1.
+    dsignal_dt: NDArray[np.float64]
+        The 1st derivative of the signal length len(signal)-1.
 
     """
+    signal = np.asarray(signal)
     if window_s is not None:
         # Moving average over signal
         signal_series = pd.Series(signal)
         signal_moving_average = (
-            signal_series.rolling(window=window_s, center=True).mean().values
+            signal_series.rolling(window=window_s, center=True)
+            .mean()
+            .to_numpy(dtype=np.float64)
         )
         dsignal_dt = (
             signal_moving_average[1:] - signal_moving_average[:-1]
@@ -451,7 +452,9 @@ def derivative(
     return dsignal_dt
 
 
-def bell_curve(x: np.ndarray, a: float, b: float, c: float) -> np.ndarray:
+def bell_curve(
+    x: ArrayLike, a: float, b: float, c: float
+) -> NDArray[np.float64]:
     """Fit a bell curve to the samples of `x`.
 
     This function calculates a bell curve on the samples of `x`, shifted by
@@ -460,7 +463,7 @@ def bell_curve(x: np.ndarray, a: float, b: float, c: float) -> np.ndarray:
 
     Parameters
     ----------
-    x : numpy.ndarray
+    x : ArrayLike
         x values to calculate the bell_curve for
     a : float
         amplitude of the bell-curve
@@ -472,14 +475,14 @@ def bell_curve(x: np.ndarray, a: float, b: float, c: float) -> np.ndarray:
 
     Returns
     -------
-    numpy.ndarray
-        bell curve
+    bell_curve : NDArray[np.float64]
+        The bell curve values for the samples of `x`.
 
     """
-    return a * np.exp(-((x - b) ** 2) / c**2)
+    return a * np.exp(-((np.asarray(x) - b) ** 2) / c**2)
 
 
-def running_smoother(array: np.ndarray) -> np.ndarray:
+def running_smoother(array: ArrayLike) -> NDArray[np.float64]:
     """Apply a running average smoother to an array.
 
     This is the smoother to use in time calculations.
@@ -487,28 +490,28 @@ def running_smoother(array: np.ndarray) -> np.ndarray:
 
     Parameters
     ----------
-    array : numpy.ndarray
+    array : ArrayLike
         array to be smoothed
 
 
     Returns
     -------
-    smoothed_array: ~numpy.ndarray
-        smoothed_array: smoothed array
+    smoothed_array : NDArray[np.float64]
+        The smoothed array.
 
     """
+    array = np.asarray(array)
     n_samples = len(array) // 10
     new_list = np.convolve(abs(array), np.ones(n_samples), "valid") / n_samples
     zeros = np.zeros(n_samples - 1)
-    return np.hstack((new_list, zeros))
+    return np.asarray(np.hstack((new_list, zeros)))
 
 
-def get_dict_key_where_value(dictionary: dict, value: Any) -> str | None:  # noqa: ANN401
+def get_dict_key_where_value(dictionary: dict, value: Any) -> Any:  # noqa: ANN401
     """Return the key of a dictionary where the value matches the input value.
 
     This function returns the key of a dictionary where the value matches
     the input value.
-
 
     Parameters
     ----------
@@ -516,7 +519,6 @@ def get_dict_key_where_value(dictionary: dict, value: Any) -> str | None:  # noq
         dictionary to search
     value : any
         value to search for
-
 
     Returns
     -------

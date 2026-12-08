@@ -1,11 +1,15 @@
-"""Copyright 2022 Netherlands eScience Center and University of Twente
+"""Plot the power spectrum of EMG signals.
+
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions to visualize the power spectrum of EMG arrays.
-"""  # noqa: D205
+Each function computes a spectrum, plots it with Matplotlib, shows the
+figure and returns the values.
+"""
 
 import matplotlib.pyplot as plt
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 from scipy.fft import fft, fftfreq
 from scipy.signal import periodogram, welch
 
@@ -51,46 +55,51 @@ def _plot_psd(
 
 
 def show_power_spectrum(
-    signal: np.ndarray,
+    signal: ArrayLike,
     fs_emg: int,
     t_window_s: int,
     axis_spec: int = 1,
     signal_unit: str = "uV",
-) -> tuple[np.ndarray, np.ndarray]:
-    """Plot the power spectrum of the provided EMG signal.
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Plot the power spectrum of a signal from its Fourier transform.
 
-    Plot the power spectrum of the frequencies comtained in an EMG based on
-    a Fourier transform.  It does not return the graph, rather the values but
-    plots the graph before it return.  Sample should be one single row
-    (1-dimensional array).
+    Computes the squared magnitude of the FFT, plots the frequencies
+    from 0 to ``t_window_s`` Hz and calls :func:`matplotlib.pyplot.show`.
+    The values are not scaled to a power spectral density, although the
+    y-axis is labelled as one.
 
     Parameters
     ----------
-    signal : numpy.ndarray
-        The signal array
+    signal : ArrayLike
+        1-D signal.
     fs_emg : int
-        emg sampling rate
+        Sampling rate in Hz.
     t_window_s : int
-        The end of window over which values will be plotted
-    axis_spec : int
-        1 for logaritmic axis, 0 for linear axis (Default value = 1)
-    signal_unit : str
-        Unit of y-axis, default is uV
+        Highest frequency to plot, in Hz, despite the name.
+    axis_spec : int, optional
+        1 for a logarithmic y-axis, 0 for a linear one. Default is 1.
+    signal_unit : str, optional
+        Unit of ``signal``, used in the y-axis label. Default is
+        ``"uV"``.
 
     Returns
     -------
-    (yf, xf): (numpy.ndarray, numpy.ndarray)
-        Fourier transformed array and frequencies axis
+    y_f : NDArray[np.float64]
+        Squared FFT magnitude at all frequencies, not only the plotted
+        ones.
+    x_f : NDArray[np.float64]
+        Frequencies in Hz, in :func:`scipy.fft.fftfreq` order (positive
+        first, then negative).
 
     Raises
     ------
     ValueError
-        If the axis_spec value is invalid.
-
+        If ``axis_spec`` is not 0 or 1.
     """
+    signal = np.asarray(signal)
     n_samples = len(signal)
     # for our emgs sampling rate is usually 2048
-    y_f = np.abs(fft(signal)) ** 2
+    y_f = np.abs(np.asarray(fft(signal))) ** 2
     x_f = fftfreq(n_samples, 1 / fs_emg)
 
     idx = [i for i, v in enumerate(x_f) if 0 <= v <= t_window_s]
@@ -101,48 +110,52 @@ def show_power_spectrum(
 
 
 def show_psd_welch(
-    signal: np.ndarray,
+    signal: ArrayLike,
     fs_emg: int,
     t_window_s: int,
     axis_spec: int = 1,
     signal_unit: str = "uV",
-) -> tuple[np.ndarray, np.ndarray]:
-    """Calculate the power spectrum density using the Welch method.
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Plot the power spectral density (PSD) estimated with Welch's method.
 
-    This method involves dividing the signal into overlapping segments,
-    copmuting a modified periodogram for each segment, and then averaging these
-    periodograms.
+    The signal is split into Hann-windowed segments of ``t_window_s``
+    samples with 50 % overlap (the :func:`scipy.signal.welch` default),
+    and their periodograms are averaged. The PSD is plotted and
+    :func:`matplotlib.pyplot.show` is called.
 
     Parameters
     ----------
-    signal : numpy.ndarray
-        the signal array
+    signal : ArrayLike
+        1-D signal.
     fs_emg : int
-        Number of samples per second
+        Sampling rate in Hz.
     t_window_s : int
-        Length of segments in which  original signal is divided
-    axis_spec : int : {0, 1}, default 1
-        1 for logaritmic axis, 0 for linear axis (Default value = 1)
-    signal_unit : str
+        Segment length in samples, despite the name.
+    axis_spec : int, optional
+        1 for a logarithmic y-axis, 0 for a linear one. Default is 1.
+    signal_unit : str, optional
+        Unit of ``signal``, used in the y-axis label. Default is
+        ``"uV"``.
 
     Returns
     -------
-    (f, Pxx_den): tuple of numpy.ndarray
-        Frequencies and corresponding power spectral density values
+    f : NDArray[np.float64]
+        Frequencies in Hz, from 0 to ``fs_emg / 2``.
+    pxx_den : NDArray[np.float64]
+        PSD in ``signal_unit**2 / Hz``.
 
     Raises
     ------
     ValueError
-        - If the signal is not 1-dimensional
-        - If the axis_spec value is invalid
-
+        If ``signal`` is not 1-D, or ``axis_spec`` is not 0 or 1.
     """
+    signal = np.asarray(signal)
     if signal.ndim != 1:
         msg = "Sample array must be 1-dimensional"
         raise ValueError(msg)
 
     window = np.hanning(t_window_s)
-    f, pxx_den = welch(signal, fs_emg, window=window, nperseg=t_window_s)
+    f, pxx_den = welch(signal, fs_emg, window=window, nperseg=t_window_s)  # pyright: ignore[reportArgumentType] # scipy doesn't implement type hints for this function, pylance infers only one possible type for the window argument.
 
     _plot_psd(f, pxx_den, axis_spec, "Power Spectral Density", signal_unit)
 
@@ -150,38 +163,40 @@ def show_psd_welch(
 
 
 def show_periodogram(
-    signal: np.ndarray,
+    signal: ArrayLike,
     fs_emg: int,
     axis_spec: int = 1,
     signal_unit: str = "uV",
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute and display the periodogram of a signal.
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Plot the periodogram of a signal.
 
-    This function calculates and shows the periodogram of the provided EMG
-    signal. The resulting plot can be displayed with either a logarithmic or
-    linear y-axis, based on the specified axis_spec parameter.
-
+    Computes the power spectral density with
+    :func:`scipy.signal.periodogram` (a single segment, no window),
+    plots it and calls :func:`matplotlib.pyplot.show`.
 
     Parameters
     ----------
-    signal : numpy.ndarray
-        the signal array
+    signal : ArrayLike
+        1-D signal.
     fs_emg : int
-        emg sampling rate
-    axis_spec : int, default=1
-        1 for logaritmic axis, 0 for linear axis
-    signal_unit : str, default='uV'
-        Unit of y-axis
+        Sampling rate in Hz.
+    axis_spec : int, optional
+        1 for a logarithmic y-axis, 0 for a linear one. Default is 1.
+    signal_unit : str, optional
+        Unit of ``signal``, used in the y-axis label. Default is
+        ``"uV"``.
 
     Returns
     -------
-    (f, Pxx_den): tuple of numpy.ndarray
-        Frequencies and corresponding power spectral density values
+    f : NDArray[np.float64]
+        Frequencies in Hz, from 0 to ``fs_emg / 2``.
+    pxx_den : NDArray[np.float64]
+        PSD in ``signal_unit**2 / Hz``.
 
     Raises
     ------
     ValueError
-        If the axis_spec value is invalid.
+        If ``axis_spec`` is not 0 or 1.
     """
     f, Pxx_den = periodogram(signal, fs_emg)  # noqa: N806
 

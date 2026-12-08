@@ -1,8 +1,11 @@
-"""Copyright 2022 Netherlands eScience Center and University of Twente
+"""Find data files and folders by pattern and directory layout.
+
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions to automatically find specified files and folders.
-"""  # noqa: D205
+Both functions return a DataFrame with one column per folder level, so
+data organised as e.g. ``patient/date/file`` can be tabulated.
+"""
 
 from pathlib import Path, PurePath
 
@@ -39,31 +42,84 @@ def find_files(
     base_path: str | Path,
     file_name_regex: str = DEFAULT_REGEX,
     extension_regex: str = DEFAULT_REGEX,
-    folder_levels: list[str] | str = "",
+    folder_levels: list[str] | str | None = "",
     verbose: bool = True,
 ) -> pd.DataFrame:
-    """Regex-based file discovery function.
+    """Find files by name pattern and folder depth.
 
-    Find files with the file name and extension according to filename pattern
-    `file_name_regex`.`extension_regex` starting from the provided base_path
-    according to the provided folder_leves. If `folder_levels` is None, all
-    files matching the name pattern included, no matter the data organisation.
-    ---------------------------------------------------------------------------
+    Searches ``base_path`` recursively for files matching
+    ``<file_name_regex>.<extension_regex>``. Despite the parameter
+    names, the patterns use glob syntax (``*``, ``?``, ``[abc]``), not
+    regular expressions.
 
-    Args:
-        base_path(str): Path to starting directory
-        file_name_regex(str, optional): file name pattern, see Python Regex docs
-            (Default value = None)
-        extension_regex(str, optional): file extension pattern, see Python Regex docs
-            (Default value = None)
-        folder_levels(list(str) or str, optional): data directory organisation,
-            e.g. ['patient', 'date'] (Default value = None)
-        verbose(bool, optional): Provide feedback about non-included files
-            (Default value = True)
+    If ``folder_levels`` is given, only files exactly that many folders
+    below ``base_path`` are kept, and each folder level gets its own
+    column. Files at other depths are left out, and listed if
+    ``verbose`` is True.
 
-    Returns:
-      pd.DataFrame: Matching file paths tabled by the folder_levels
+    Parameters
+    ----------
+    base_path : str | Path
+        Directory to search.
+    file_name_regex : str, optional
+        Glob pattern for the file name without extension. Default is
+        ``"*"``, any name.
+    extension_regex : str, optional
+        Glob pattern for the extension, without the leading dot.
+        Default is ``"*"``, any extension. Files without an extension
+        are never matched.
+    folder_levels : list[str] | str | None, optional
+        Names for the folder levels, e.g. ``["patient", "date"]``. A
+        single string names one level. Default is ``""``, any depth;
+        None or an empty list behave the same.
+    verbose : bool, optional
+        If True, print the files left out because of their depth.
+        Default is True.
 
+    Returns
+    -------
+    pd.DataFrame
+        One row per file. With ``folder_levels``, one column per level
+        plus a ``files`` column with the file name; otherwise a single
+        ``files`` column with the POSIX-style path relative to
+        ``base_path``.
+
+    Raises
+    ------
+    TypeError
+        If ``base_path`` is not a str or Path, a pattern is not a
+        string, or ``folder_levels`` is not a list, str or None.
+    ValueError
+        If ``base_path`` is not a directory.
+
+    Examples
+    --------
+    Given this layout::
+
+        data/
+            p01/2024-01-10/rec1.poly5
+            p01/2024-01-12/rec2.poly5
+            p02/2024-02-03/rec1.poly5
+            p02/2024-02-03/notes.txt
+
+    Tabulate all ``.poly5`` files by patient and date:
+
+    >>> find_files(
+    ...     "data", extension_regex="poly5", folder_levels=["patient", "date"]
+    ... )
+      patient        date       files
+    0     p01  2024-01-10  rec1.poly5
+    1     p01  2024-01-12  rec2.poly5
+    2     p02  2024-02-03  rec1.poly5
+
+    Find files by name at any depth:
+
+    >>> find_files("data", file_name_regex="rec1")
+                           files
+    0  p01/2024-01-10/rec1.poly5
+    1  p02/2024-02-03/rec1.poly5
+
+    Row order follows the file system and may differ.
     """
     _check_valid_path(base_path)
 
@@ -78,7 +134,9 @@ def find_files(
     folder_levels, depth = _check_folder_levels(folder_levels)
     folder_levels = [*folder_levels, "files"]
 
-    matching_files = Path(base_path).rglob(file_name_regex + "." + extension_regex)
+    matching_files = Path(base_path).rglob(
+        file_name_regex + "." + extension_regex
+    )
 
     files_structure = [
         file_name.relative_to(base_path).parts for file_name in matching_files
@@ -95,7 +153,9 @@ def find_files(
         else:
             non_matching_files_structure.append(file)
 
-    files = pd.DataFrame(matching_files_structure, columns=pd.Index(folder_levels))
+    files = pd.DataFrame(
+        matching_files_structure, columns=pd.Index(folder_levels)
+    )
     if verbose is True and len(non_matching_files_structure) > 0:
         print(
             "These files did not match the provided depth:\n",
@@ -106,26 +166,67 @@ def find_files(
 
 def find_folders(
     base_path: str | Path,
-    folder_levels: list[str] | str = "",
+    folder_levels: list[str] | str | None = "",
     verbose: bool = True,
 ) -> pd.DataFrame:
-    """Find subfolders in a provided path.
+    """Find subfolders at a given depth.
 
-    Find folders up to the depth of the provided folder_levels starting from
-    the provided base_path. If `folder_levels` is None, all folders in the
-    provided are included, no matter the data organisation.
-    ---------------------------------------------------------------------------
+    If ``folder_levels`` is given, finds folders exactly that many
+    levels below ``base_path``, with one column per level. Otherwise,
+    finds only the immediate subfolders of ``base_path``.
 
-    Args:
-        base_path(Path): Path to starting directory
-        folder_levels(list(str) or str, optional): data directory organisation,
-            e.g. ['patient', 'date'] (Default value = None)
-        verbose(bool, optional): Provide feedback about non-included files
-            (Default value = True)
+    Parameters
+    ----------
+    base_path : str | Path
+        Directory to search.
+    folder_levels : list[str] | str | None, optional
+        Names for the folder levels, e.g. ``["patient", "date"]``. A
+        single string names one level. Default is ``""``, which returns
+        the immediate subfolders in a ``destination`` column; None or an
+        empty list behave the same.
+    verbose : bool, optional
+        If True, print paths that don't match the depth. Default is
+        True.
 
-    Returns:
-        folders: pd.DataFrame: folders: Folder paths tabled by the folder_levels
+    Returns
+    -------
+    pd.DataFrame
+        One row per folder, with one column per level, or a single
+        ``destination`` column.
 
+    Raises
+    ------
+    TypeError
+        If ``base_path`` is not a str or Path, or ``folder_levels`` is
+        not a list, str or None.
+    ValueError
+        If ``base_path`` is not a directory.
+
+    Examples
+    --------
+    Given this layout::
+
+        data/
+            p01/2024-01-10/
+            p01/2024-01-12/
+            p02/2024-02-03/
+
+    List the recording sessions per patient:
+
+    >>> find_folders("data", folder_levels=["patient", "date"])
+      patient        date
+    0     p01  2024-01-10
+    1     p01  2024-01-12
+    2     p02  2024-02-03
+
+    List the immediate subfolders:
+
+    >>> find_folders("data")
+      destination
+    0         p01
+    1         p02
+
+    Row order follows the file system and may differ.
     """
     _check_valid_path(base_path)
 
@@ -148,7 +249,9 @@ def find_folders(
         else:
             non_matching_path_structure.append(sub_path)
 
-    folders = pd.DataFrame(matching_path_structure, columns=pd.Index(folder_levels))
+    folders = pd.DataFrame(
+        matching_path_structure, columns=pd.Index(folder_levels)
+    )
     if verbose is True and len(non_matching_path_structure) > 0:
         print(
             "These paths did not match the provided depth:\n",
