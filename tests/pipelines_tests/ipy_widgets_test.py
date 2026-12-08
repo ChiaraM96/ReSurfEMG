@@ -11,7 +11,10 @@ import pandas as pd
 from scipy import io as sio
 
 from resurfemg.data_connector import file_discovery
-from resurfemg.data_connector.data_classes import EmgDataGroup, VentilatorDataGroup
+from resurfemg.data_connector.data_classes import (
+    EmgDataGroup,
+    VentilatorDataGroup,
+)
 from resurfemg.data_connector.tmsisdk_lite import Poly5Reader
 from resurfemg.pipelines import ipy_widgets
 

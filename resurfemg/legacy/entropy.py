@@ -77,9 +77,7 @@ def sampen(
     dist: Callable = rowwise_chebyshev,
     closed: bool = False,
 ) -> float:
-    """Computes the sample entropy of time sequence data.
-
-    The following code is adapted from openly licensed code written by
+    """The following code is adapted from openly licensed code written by
     Christopher Schölzel in his package
     nolds (NOnLinear measures for Dynamical Systems).
     It computes the sample entropy of time sequence data.
@@ -100,19 +98,33 @@ def sampen(
     American Journal of Physiology-Heart and Circulatory Physiology,
     vol. 278, no. 6, pp. H2039-H2049, 2000.
 
-    Args:
-        data (numpy.ndarray): Array-like time series data.
-        emb_dim (int): The embedding dimension (length of vectors to compare).
-        tolerance (float, optional): Distance threshold for two template vectors
-            to be considered equal. Defaults to 0.2 * std(data) at emb_dim=2,
-            corrected for dimension effect for other values of emb_dim.
-        dist (callable): Distance function used to calculate the distance between
-            template vectors. Defaults to rowwise_chebyshev.
-        closed (bool): If True, checks for vector pairs whose distance is in the
-            closed interval [0, r]; otherwise uses the open interval [0, r).
+    Kwargs are
+    emb_dim (int):
+    the embedding dimension (length of vectors to compare)
+    tolerance (float):
+    distance threshold for two template vectors to be considered equal
+    (default: 0.2 * std(data) at emb_dim = 2, corrected for
+    dimension effect for other values of emb_dim)
+    dist (function (2d-array, 1d-array) -> 1d-array):
+    distance function used to calculate the distance between template
+    vectors. Sampen is defined using ``rowwise_chebyshev``. You should only
+    use something else, if you are sure that you need it.
+    closed (boolean):
+    if True, will check for vector pairs whose distance is in the closed
+    interval [0, r] (less or equal to r), otherwise the open interval
+    [0, r) (less than r) will be used
 
-    Returns:
-        float: Sample entropy of the data.
+    :param data: array-like
+    :type data: array
+    :param emb_dim: the embedded dimension
+    :type emb_dim: int
+    :param tolerance: distance threshold for two template vectors
+    :type tolerance: float
+    :param distance: function to calculate distance
+    :type distance: function
+
+    :returns saen: sample entropy
+    :rtype saen: float
     """
     data = np.asarray(data)
 
@@ -130,7 +142,7 @@ def sampen(
     # x_n-m-1     ... xn-1
 
     # since we need two of these matrices for m = emb_dim and
-    # "" m = emb_dim +1,
+    #  m = emb_dim +1,
     # we build one that is large enough => shape (emb_dim+1, n-emb_dim)
 
     # note that we ignore the last possible template vector with
@@ -163,12 +175,13 @@ def sampen(
         if counts[1] == 0:
             zcounts.append("emb_dim + 1")
         print_message = (
-            "Zero vectors are within tolerance for {}. Consider raising tolerance parameter to avoid {} result."
+            "Zero vectors are within tolerance for {}. "
+            "Consider raising tolerance parameter to avoid {} result."
         )
         warnings.warn(
             print_message.format(
                 " and ".join(zcounts),
-                "NaN" if len(zcounts) == 2 else "inf",  # noqa: PLR2004
+                "NaN" if len(zcounts) == 2 else "inf",
             ),
             RuntimeWarning,
         )
@@ -182,13 +195,11 @@ def sampen(
 
 
 def sampen_optimized(data: np.ndarray, tolerance: float | None = None, closed: bool = False) -> float:
-    """Computes the sample entropy of time sequence data, optimized for emb_dim=1.
-
-    The following code is adapted from openly licensed code written by
+    """The following code is adapted from openly licensed code written by
     Christopher Schölzel in his package
     nolds (NOnLinear measures for Dynamical Systems).
     It computes the sample entropy of time sequence data.
-    emb_dim has been set to 1 (not parameterized)
+    emb_dim has been set to 1 (not parameterized).
 
     Returns:
     the sample entropy of the data (negative logarithm of ratio between
@@ -204,20 +215,20 @@ def sampen_optimized(data: np.ndarray, tolerance: float | None = None, closed: b
     .. [se_1] J. S. Richman and J. R. Moorman, “Physiological time-series
     analysis using approximate entropy and sample entropy,”
     American Journal of Physiology-Heart and Circulatory Physiology,
-    vol. 278, no. 6, pp. H2039-H2049, 2000.
+    vol. 278, no. 6, pp. H2039–H2049, 2000.
 
     Kwargs are pre-set and not available. For more extensive
     you should use the sampen function.
 
-    Args:
-        data (numpy.ndarray): Array-like time series data.
-        tolerance (float, optional): Distance threshold for two template vectors
-            to be considered equal.
-        closed (bool): If True, checks for vector pairs in the closed interval
-            [0, r]; otherwise uses the open interval [0, r).
+    :param data: array-like
+    :type data: array
+    :param tolerance: distance threshold for two template vectors
+    :type tolerance: float
+    :param distance: function to calculate distance
+    :type distance: function
 
-    Returns:
-        float: Sample entropy of the data.
+    :returns: saen
+    :rtype: float
     """
     # TODO: this function can still be further optimized
     data = np.asarray(data)
@@ -267,8 +278,8 @@ def calc_closed_sampent(
     n: int,  # noqa: ARG001
     tolerance: float,  # noqa: ARG001
 ) -> tuple[float, float]:
-    """Calculate the counts for closed sample entropy."""
     # TODO(someone?): Analogous to calc_open_sampent
+    """Calculate the counts for closed sample entropy."""
     return np.nan, np.nan
 
 
@@ -276,7 +287,9 @@ def calc_open_sampent(t_vecs: np.ndarray, n: int, tolerance: float) -> tuple[flo
     """Calculate the counts for open sample entropy."""
     triplets = t_vecs[: n - 2, :3]
 
-    raw_dsts = tuple(triplets[i + 1 :] - triplets[i] for i in range(len(triplets) - 1))
+    raw_dsts = tuple(
+        triplets[i + 1 :] - triplets[i] for i in range(len(triplets) - 1)
+    )
     dsts = np.concatenate(raw_dsts)
     dsts_abs = np.abs(dsts)
     dsts_gt = dsts_abs < tolerance

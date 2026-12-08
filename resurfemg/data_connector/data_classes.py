@@ -14,14 +14,17 @@ import inspect
 import logging
 import warnings
 from textwrap import dedent, wrap
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeAlias, cast
 
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy
+from numpy.typing import NDArray
 
 from resurfemg.data_connector.peakset_class import PeaksSet
-from resurfemg.helper_functions import data_classes_quality_assessment as data_qa
+from resurfemg.helper_functions import (
+    data_classes_quality_assessment as data_qa,
+)
 from resurfemg.helper_functions import math_operations as mo
 from resurfemg.pipelines.processing import ecg_removal_gating
 from resurfemg.postprocessing import baseline as bl
@@ -35,6 +38,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from matplotlib.axes import Axes
+    from numpy.typing import ArrayLike
+
+CHANNEL_TYPE: TypeAlias = (
+    int
+    | str
+    | list[int]
+    | list[str]
+    | list[int | str]
+    | NDArray[np.integer[Any]]
+    | NDArray[np.str_]
+    | None
+)
 
 # Descriptive constants to avoid magic-number comparisons for array ndim checks
 # `_NDIM_VECTOR` means a 1-dimensional (single-channel) input, `_NDIM_MATRIX`
@@ -46,18 +61,49 @@ logger = logging.getLogger(__name__)
 
 
 class TimeSeries:
-    """Data class to store, process, and plot single channel time series data.
+    """Store, process and plot a single-channel time series.
 
-    Data is stored in the _y_data dictionary, which can be accessed using the
-    TimeSeries[`signal_type`]. The default signal types are:
-    "raw", "filt", "clean", "env", "env_ci", and "baseline".
+    Signals are stored by name and accessed with ``ts[name]``, e.g.
+    ``ts["raw"]``. The processing methods read from and write to these
+    names, by default in the order ``"raw"`` -> ``"filt"`` (band-pass
+    filtered) -> ``"clean"`` (ECG removed) -> ``"env"`` (envelope, with
+    ``"env_ci"`` for its confidence interval) and ``"baseline"``. Custom
+    names can be used through each method's ``signal_io`` argument.
 
-    Defined properties:
-    - t_data: time axis data
-    - label: channel label
-    - y_units: channel signal units
-    - param: dictionary of channel parameters (fs, n_samp)
-    - peaks: dictionary of PeaksSet objects.
+    Parameters
+    ----------
+    y_raw : ArrayLike
+        Raw signal, 1-D.
+    t_data : ArrayLike | None, optional
+        Time axis in seconds, same length as ``y_raw``. Default is None,
+        which builds it from ``fs``, or uses sample numbers if ``fs`` is
+        also None.
+    fs : int | None, optional
+        Sampling rate in Hz. Default is None, which derives it from
+        ``t_data``.
+    label : str | None, optional
+        Channel label. Default is None, an empty label.
+    units : str | None, optional
+        Signal units, used in plot labels. Default is None, ``"?"``.
+
+    Attributes
+    ----------
+    t_data : NDArray[np.float64]
+        Time axis in seconds.
+    label : str
+        Channel label.
+    y_units : str
+        Signal units.
+    param : dict[str, Any]
+        Channel parameters: ``"fs"`` (sampling rate in Hz) and
+        ``"n_samp"`` (number of samples).
+    peaks : dict[str, PeaksSet]
+        Detected peaks by name, e.g. ``"ecg"`` or ``"breaths"``.
+
+    Raises
+    ------
+    ValueError
+        If ``y_raw`` or ``t_data`` has too many dimensions.
     """
 
     _data_fields: ClassVar[tuple[str, ...]] = (
@@ -71,26 +117,20 @@ class TimeSeries:
 
     def __init__(
         self,
-        y_raw: np.ndarray,
-        t_data: np.ndarray | None = None,
+        y_raw: ArrayLike,
+        t_data: ArrayLike | None = None,
         fs: int | None = None,
         label: str | None = None,
         units: str | None = None,
-    ):
-        """Initialize a TimeSeries object with raw signal data and optional time axis.
+    ) -> None:
+        """Store the raw signal and resolve the time axis.
 
-        Args:
-                y_raw (numpy.ndarray): 1-dimensional raw signal data.
-                t_data (numpy.ndarray, optional): Time axis data. If None,
-                    generated from fs.
-                fs (int, optional): Sampling rate. If None, calculated from
-                    t_data.
-                label (str, optional): Label of the channel.
-                units (str, optional): Channel signal units.
+        See the class docstring for parameters and raised exceptions.
         """
         self.param = {}
         self.param["fs"] = fs
         y_raw = np.array(y_raw)
+        t_data = np.asarray(t_data) if t_data is not None else None
         data_dims = y_raw.ndim
         if data_dims == _NDIM_VECTOR:
             self.param["n_samp"] = len(y_raw)
@@ -130,7 +170,7 @@ class TimeSeries:
         self.label = label or ""
         self.y_units = units or "?"
 
-    def __getattr__(self, item: str):
+    def __getattr__(self, item: str) -> Any:
         default_y_data = ["raw", "filt", "clean", "env", "env_ci", "baseline"]
         if item.replace("y_", "") in default_y_data:
             key = item.replace("y_", "")
@@ -176,70 +216,88 @@ class TimeSeries:
         # which doesn't exist and confuses static analyzers).
         raise AttributeError(item)
 
-    def __getitem__(self, key: str) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
-        """Get the signal data of the requested type.
+    def __getitem__(
+        self, key: str
+    ) -> NDArray[np.float64] | tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Return a stored signal by name.
 
-            The default signal types are: "raw", "filt", "clean", "env", "env_ci",
-            and "baseline".
+        Parameters
+        ----------
+        key : str
+            Signal name, e.g. ``"raw"``, ``"filt"``, ``"clean"``,
+            ``"env"``, ``"env_ci"``, ``"baseline"``, or a custom name.
 
+        Returns
+        -------
+        NDArray[np.float64] | tuple[NDArray[np.float64], NDArray[np.float64]]
+            The signal, or ``(lower, upper)`` for confidence intervals.
 
-        Args:
-                key (str): One of "raw", "filt", "clean", "env", "env_ci",
-                    "baseline", or a custom signal type.
-
-        Returns:
-                numpy.ndarray or tuple: Data of the selected signal type. May be a
-                    numpy array or a tuple of two arrays for confidence interval
-                    data (lower, upper).
+        Raises
+        ------
+        KeyError
+            If no signal with that name is stored.
         """
         return self._y_data[key]
 
-    def __setitem__(self, key: str, value: np.ndarray | tuple[np.ndarray, np.ndarray]):
-        """Set the signal data of the requested type.
+    def __setitem__(
+        self,
+        key: str,
+        value: NDArray[np.float64]
+        | tuple[NDArray[np.float64], NDArray[np.float64]],
+    ):
+        """Store a signal by name, replacing any existing one.
 
-            The default signal types are: "raw", "filt", "clean", "env", "env_ci",
-            and "baseline".
-
-
-        Args:
-                key (str): One of "raw", "filt", "clean", "env", "env_ci",
-                    "baseline", or a custom signal type.
-                value (numpy.ndarray or tuple): Data of the selected signal type.
-                    Can be a numpy array or a tuple of two arrays
-                    (lower_ci, upper_ci).
+        Parameters
+        ----------
+        key : str
+            Signal name, e.g. ``"filt"`` or a custom name.
+        value : NDArray[np.float64] | tuple[NDArray, NDArray]
+            The signal, same length as ``t_data``, or ``(lower, upper)``
+            for confidence intervals.
         """
         self._y_data[key] = value
 
     def __iter__(self):
-        """Iterate over the signal data types in the _y_data dictionary.
-
-        Returns:
-            iterator: Iterator over the signal data types.
-        """
+        """Iterate over the names of the stored signals."""
         return iter(self._y_data)
 
     @property
-    def y_data(self) -> dict[str, np.ndarray]:
-        """Return the dictionary of all signal data types."""
+    def y_data(self) -> dict[str, NDArray[np.float64]]:
+        """Stored default signals, excluding confidence intervals.
+
+        Only the default names (``"raw"``, ``"filt"``, ``"clean"``,
+        ``"env"``, ``"baseline"``) are included; custom names are not.
+        """
         return {
             field: np.asarray(self._y_data[field])
             for field in self._data_fields
-            if field in self._y_data and isinstance(self._y_data[field], np.ndarray)
+            if field in self._y_data
+            and isinstance(self._y_data[field], np.ndarray)
         }
 
-    def signal_type_data(self, signal_type: str | None = None) -> np.ndarray:
-        """Automatic data type selection.
+    def signal_type_data(
+        self, signal_type: str | None = None
+    ) -> NDArray[np.float64]:
+        """Return most processed data of the requested signal type.
 
-            Automatically select the most advanced data type eligible for a
-            subprocess ("env" {=envelope} > "clean" > "filt" > "raw").
+        Automatically select the most advanced data type eligible for a
+        subprocess ("env" {=envelope} > "clean" > "filt" > "raw").
 
 
-        Args:
-                signal_type (str, optional): One of "env", "clean", "filt", or
-                    "raw".
+        Parameters
+        ----------
+        signal_type : str | None, optional
+            Signal name. Default is None, the most processed signal.
 
-        Returns:
-                numpy.ndarray: Data of the selected signal type.
+        Returns
+        -------
+        NDArray[np.float64]
+            The selected signal.
+
+        Raises
+        ------
+        KeyError
+            If ``"env"`` or a custom signal is requested but not stored.
         """
         # Use direct dict access for the raw signal since `self.__getitem__`
         # can return `None` (static checkers complain about `.shape` on None).
@@ -291,23 +349,24 @@ class TimeSeries:
         order: int = 3,
         **kwargs,
     ) -> None:
-        """Filter raw EMG signal.
+        """Band-pass filter the EMG to remove baseline wander and noise.
 
-            Filter raw EMG signal to remove baseline wander and high frequency
-            components. See preprocessing.emg_bandpass_butter submodule.
-            The filtered signal is stored in self[signal_io[1]].
+        Uses the zero-phase Butterworth filter in
+        :func:`resurfemg.preprocessing.filtering.emg_bandpass_butter`.
 
-
-        Args:
-                signal_io (tuple, optional): Input/output signal type names.
-                    Default is ("raw", "filt").
-                hp_cf (float, optional): High-pass cutoff frequency in Hz.
-                    Default is 20.0.
-                lp_cf (float, optional): Low-pass cutoff frequency in Hz.
-                    Default is 500.0.
-                order (int, optional): Filter order. Default is 3.
-                **kwargs: Accepts deprecated ``signal_type`` argument.
-
+        Parameters
+        ----------
+        signal_io : tuple[str, str], optional
+            Names of the input and output signals. Default is
+            ``("raw", "filt")``.
+        hp_cf : float, optional
+            Lower cut-off frequency in Hz. Default is 20.
+        lp_cf : float, optional
+            Upper cut-off frequency in Hz. Default is 500.
+        order : int, optional
+            Butterworth filter order. Default is 3.
+        **kwargs
+            Deprecated: ``signal_type``, the input signal name.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -334,29 +393,42 @@ class TimeSeries:
 
     def get_ecg_peaks(
         self,
-        ecg_raw: np.ndarray | None = None,
+        ecg_raw: NDArray[np.float64] | None = None,
         bp_filter: bool = True,
         overwrite: bool = True,
         name: str = "ecg",
     ) -> None:
-        """Detect ECG peaks in the provided signal.
+        """Detect ECG R-peaks in a signal and store them as a PeaksSet.
 
-            See preprocessing.ecg_removal submodule.
-            ECG peaks are stored in the self.peaks dict under the key
-            `name`. When no ECG channel is provided, the raw signal of the current
-            TimeSeries object is used.
-            When running get_ecg_peaks on a EmgDataGroup and no ECG channel or
-            ecg_raw is provided, EmgDataGroup.ecg_idx is used to detect the QRS
-            peak locations. ecg_idx is auto-detected from the labels on
-            EmgDataGroup initialization, or can be set with the set_ecg_idx method.
+        See preprocessing.ecg_removal submodule.
 
+        The peaks are detected in the ``ecg_raw`` signal, if one is provided.
+        Otherwise, it will use the raw signal of the TimeSeries, band-pass
+        filtered from 1 Hz to 500 Hz (or 95 % of the Nyquist frequency).
 
-        Args:
-                ecg_raw (numpy.ndarray, optional): ECG signal. If None, the raw
-                    signal is used.
-                bp_filter (bool): Apply band-pass filter to the ECG signal.
-                overwrite (bool): Overwrite existing peaks.
-                name (str): Name of the peak set in the self.peaks dict.
+        The detected peaks are stored in a :class:`PeaksSet` object in
+        ``self.peaks[name]``.
+
+        Parameters
+        ----------
+        ecg_raw : NDArray[np.float64] | None, optional
+            ECG signal, same length as this TimeSeries. Default is None,
+            which uses this channel's raw signal, band-pass filtered from
+            1 Hz to 500 Hz (or 95 % of the Nyquist frequency).
+        bp_filter : bool, optional
+            If True, band-pass filter again inside the peak detection.
+            Default is True.
+        overwrite : bool, optional
+            If True, replace an existing PeaksSet with the same name.
+            Default is True.
+        name : str, optional
+            Name of the PeaksSet. Default is ``"ecg"``.
+
+        Raises
+        ------
+        UserWarning
+            If the PeaksSet exists and ``overwrite`` is False (raised as
+            an exception).
         """
         if name in self.peaks and not overwrite:
             msg = "ECG peaks already detected. Use overwrite=True"
@@ -392,25 +464,43 @@ class TimeSeries:
         fill_method: int = 3,
         **kwargs,
     ) -> None:
-        """Eliminate ECG artifacts from the provided signal.
+        """Remove ECG artifacts by gating around the ECG peaks.
 
-            Eliminate ECG artifacts from the provided signal based on the peak_idx
-            of the provided PeakSet with `ecg_peakset_name`. See
-            preprocessing.ecg_removal and pipelines.ecg_removal_gating submodules.
-            The cleaned signal is stored in self["clean"].
+        The peaks are taken from the PeaksSet stored in
+        ``self.peaks[ecg_peakset_name]``, and they must be detected first with
+        :meth:`get_ecg_peaks` or :meth:`set_peaks`.
+
+        The cleaned signal is stored in ``self[signal_io[1]]``
+        (default: ``self["clean"]``).
+
+        This function wraps
+        :func:`resurfemg.pipelines.ecg_removal.ecg_removal_gating` and
+        :func:`resurfemg.preprocessing.ecg_removal.gating`, see the
+        documentation there for details on the gating method and fill methods.
 
 
-        Args:
-                signal_io (tuple, optional): Input/output signal type names.
-                    Default is ("filt", "clean").
-                ecg_peakset_name (str, optional): Key of the ECG PeaksSet in
-                    self.peaks. Default is "ecg".
-                gate_width_samples (int, optional): Width of the gating window in
-                    samples. Defaults to fs // 10.
-                fill_method (int, optional): Fill method for gating. Default is 3.
-                **kwargs: Accepts deprecated arguments ``signal_type``,
-                    ``ecg_peak_idxs``, ``ecg_raw``, ``bp_filter``, ``overwrite``.
+        Parameters
+        ----------
+        signal_io : tuple[str, str], optional
+            Names of the input and output signals. Default is
+            ``("filt", "clean")``.
+        ecg_peakset_name : str, optional
+            Name of the ECG PeaksSet. Default is ``"ecg"``.
+        gate_width_samples : int | None, optional
+            Gate width in samples. Default is None, which uses
+            ``fs // 10`` (0.1 s).
+        fill_method : int, optional
+            How gated samples are filled: 0 zeros, 1 linear interpolation,
+            2 mean of the neighbouring window, 3 local RMS (default).
+        **kwargs
+            Deprecated: ``signal_type``, ``ecg_peak_idxs``, ``ecg_raw``,
+            ``bp_filter`` and ``overwrite``, which detect or set the ECG
+            peaks first.
 
+        Raises
+        ------
+        KeyError
+            If the ECG PeaksSet does not exist.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -493,24 +583,44 @@ class TimeSeries:
         fixed_threshold: float | None = None,
         **kwargs,
     ) -> None:
-        """Eliminate ECG artifacts from the provided signal.
+        """Remove ECG artifacts with stationary wavelet denoising.
 
-            See preprocessing.wavelet_denoising submodules. The cleaned signal is
-            by default stored in self["clean"].
+        The peaks are taken from the PeaksSet stored in
+        ``self.peaks[ecg_peakset_name]``, and they must be detected first with
+        :meth:`get_ecg_peaks` or :meth:`set_peaks`.
 
+        The cleaned signal is stored in ``self[signal_io[1]]``
+        (default: ``self["clean"]``).
 
-        Args:
-                signal_io (tuple, optional): Input/output signal type names.
-                    Default is ("filt", "clean").
-                ecg_peakset_name (str, optional): Key of the ECG PeaksSet in
-                    self.peaks. Default is "ecg".
-                n (int, optional): Number of wavelet decomposition levels.
-                    Defaults to ``int(log(fs/20) // log(2))``.
-                fixed_threshold (float, optional): Threshold for wavelet
-                    denoising. Default is 4.5.
-                **kwargs: Accepts deprecated arguments ``signal_type``,
-                    ``ecg_peak_idxs``, ``ecg_raw``, ``bp_filter``, ``overwrite``.
+        This function applies
+        :func:`resurfemg.preprocessing.ecg_removal.wavelet_denoising`, with
+        hard thresholding and a Daubechies 2 wavelet. See the documentation
+        there for details.
 
+        Parameters
+        ----------
+        signal_io : tuple[str, str], optional
+            Names of the input and output signals. Default is
+            ``("filt", "clean")``.
+        ecg_peakset_name : str, optional
+            Name of the ECG PeaksSet. Default is ``"ecg"``.
+        n : int | None, optional
+            Number of decomposition levels. Default is None, which uses
+            ``floor(log2(fs / 20))``.
+        fixed_threshold : float | None, optional
+            Threshold as a multiple of the estimated noise level. Default
+            is None, which uses 4.5.
+        **kwargs
+            Deprecated: ``signal_type``, ``ecg_peak_idxs``, ``ecg_raw``,
+            ``bp_filter`` and ``overwrite``, which detect or set the ECG
+            peaks first.
+
+        Raises
+        ------
+        KeyError
+            If the ECG PeaksSet does not exist.
+        ValueError
+            If the sampling rate is not defined.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -594,28 +704,43 @@ class TimeSeries:
     def envelope(
         self,
         env_window: int | None = None,
-        env_type: str | None = None,
+        env_type: Literal["rms", "arv"] | None = None,
         signal_io: tuple[str, str] = ("clean", "env"),
         ci_alpha: float | None = None,
         **kwargs,
     ) -> None:
-        """Derive the moving envelope of the provided signal.
+        """Compute the rolling RMS or ARV envelope.
 
-            See preprocessing.envelope submodule. The envelope is by default stored
-            in self["env"]. If ci_alpha is not None, the confidence interval is
-            stored in self["env_ci"].
+        The envelope is stored in ``self[signal_io[1]]``
+        (default: ``self["env"]``).
+        If ``ci_alpha`` is not None, the confidence interval is stored as
+        ``self[signal_io[1] + "_ci"]`` (default ``self["env_ci"]``).
 
+        See :mod:`resurfemg.preprocessing.envelope` for details on the envelope
+        computation and confidence interval.
 
-        Args:
-                env_window (int, optional): Envelope window length in samples.
-                    Defaults to fs // 4.
-                env_type (str, optional): Envelope type, "rms" or "arv".
-                    Defaults to "rms".
-                signal_io (tuple, optional): Input/output signal type names.
-                    Default is ("clean", "env").
-                ci_alpha (float, optional): Confidence interval alpha level. If
-                    None, no confidence interval is computed.
-                **kwargs: Accepts deprecated ``signal_type`` argument.
+        Parameters
+        ----------
+        env_window : int | None, optional
+            Window length in samples. Default is None, which uses
+            ``fs // 4`` (0.25 s).
+        env_type : {"rms", "arv"} | None, optional
+            Root-mean-square or average rectified value. Default is
+            None, which uses ``"rms"``.
+        signal_io : tuple[str, str], optional
+            Names of the input and output signals. Default is
+            ``("clean", "env")``.
+        ci_alpha : float | None, optional
+            Significance level of the confidence interval, e.g. 0.05.
+            Default is None, no confidence interval.
+        **kwargs
+            Deprecated: ``signal_type``, the input signal name.
+
+        Raises
+        ------
+        ValueError
+            If ``env_type`` is invalid, or ``env_window`` and the sampling
+            rate are both undefined.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -670,29 +795,43 @@ class TimeSeries:
     ) -> None:
         """Derive the moving baseline of the provided signal.
 
-            See postprocessing.baseline submodule. The baseline is stored in
-            self["baseline"].
+        The computed baseline is stored in ``self[signal_io[1]]``
+        (default: ``self["baseline"]``).
 
+        See :mod:`resurfemg.postprocessing.baseline` for details on the
+        baseline computation.
 
-        Args:
-                percentile (int, optional): Percentile used for the moving
-                    baseline. Default is 33.
-                window_s (int, optional): Window length in samples. Defaults to
-                    7.5 * fs.
-                step_s (int, optional): Step size in samples. Defaults to
-                    fs // 5.
-                base_method (str, optional): Baseline method, "default"/
-                    "moving_baseline" or "slopesum_baseline". Default is
-                    "default".
-                signal_io (tuple, optional): Input/output signal type names.
-                    Default is (None, "baseline"), where None resolves to "env".
-                augm_percentile (int, optional): Augmented percentile for
-                    slopesum_baseline. Default is 25.
-                ma_window (int, optional): Moving average window for
-                    slopesum_baseline.
-                perc_window (int, optional): Percentile window for
-                    slopesum_baseline.
-                **kwargs: Accepts deprecated ``signal_type`` argument.
+        Parameters
+        ----------
+        percentile : int, optional
+            Percentile (0-100) of the moving baseline. Default is 33.
+        window_s : int | None, optional
+            Window length in samples. Default is None,
+            which uses ``7.5 * fs`` (7.5 s).
+        step_s : int | None, optional
+            Step in samples. Default is None, which uses
+            ``fs // 5`` (0.2 s).
+        base_method : {"default", "moving_baseline", "slopesum_baseline"}
+            Baseline method; ``"default"`` is ``"moving_baseline"``.
+        signal_io : tuple[str | None, str], optional
+            Names of the input and output signals; None as input uses
+            ``"env"``. Default is ``(None, "baseline")``.
+        augm_percentile : int, optional
+            Percentile of the slope-sum baseline. Default is 25.
+        ma_window : int | None, optional
+            Derivative smoothing window in samples, for the slope-sum
+            baseline. Default is None, ``fs // 2``.
+        perc_window : int | None, optional
+            Block length in samples, for the slope-sum baseline. Default is
+            None, ``fs``.
+        **kwargs
+            ``omit_nan`` (bool) for the moving baseline. Deprecated:
+            ``signal_type``, the input signal name.
+
+        Raises
+        ------
+        ValueError
+            If ``base_method`` is invalid.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -740,23 +879,30 @@ class TimeSeries:
 
     def set_peaks(
         self,
-        peak_idxs: np.ndarray,
-        signal: np.ndarray | None,
+        peak_idxs: ArrayLike,
+        signal: NDArray[np.float64],
         peak_set_name: str,
         overwrite: bool = True,
     ) -> None:
-        """Store a new PeaksSet object.
+        """Store peaks as a PeaksSet in ``self.peaks[peak_set_name]``.
 
-            Store a new PeaksSet object in the self.peaks dict under the key
-            peak_set_name.
+        Parameters
+        ----------
+        peak_idxs : ArrayLike
+            Sample indices of the peaks.
+        signal : NDArray[np.float64]
+            Signal the peaks belong to, same length as ``t_data``.
+        peak_set_name : str
+            Name of the PeaksSet.
+        overwrite : bool, optional
+            If True, replace an existing PeaksSet with the same name.
+            Default is True.
 
-
-        Args:
-                peak_idxs (list[int] or numpy.ndarray): Peak indices.
-                signal (numpy.ndarray or None): Signal underlying the peaks.
-                peak_set_name (str): Key under which to store the PeaksSet.
-                overwrite (bool): Overwrite an existing PeaksSet. Default is
-                    False.
+        Raises
+        ------
+        UserWarning
+            If the PeaksSet exists and ``overwrite`` is False (raised as
+            an exception).
         """
         if peak_set_name in self.peaks and not overwrite:
             msg = "PeaksSet already exists. Use overwrite=True"
@@ -776,29 +922,42 @@ class TimeSeries:
         overwrite: bool = True,
         signal_io: tuple[tuple[str | None, str], ...] = (("env", "baseline"),),
     ) -> None:
-        """Find breath peaks in provided EMG envelope signal.
+        """Detect breaths as peaks in the EMG envelope.
 
-            See postprocessing.event_detection submodule. The peaks are stored in
-            self.peaks under peak_set_name.
+        Uses ``postprocessing.event_detection.detect_emg_breaths``
+        on ``self[signal_io[0]][start_idx:end_idx]``. The peaks are stored
+        as a PeaksSet on the envelope.
 
+        If no baseline is available, a zero baseline is used (with a warning).
 
-        Args:
-                threshold (int, optional): Minimum peak height above baseline.
-                    Default is 0.
-                prominence_factor (float, optional): Minimum peak prominence as a
-                    fraction of signal range. Default is 0.5.
-                min_peak_width_s (int, optional): Minimum peak width in samples.
-                    Defaults to fs // 5.
-                peak_set_name (str, optional): Key under which to store the
-                    PeaksSet. Default is "breaths".
-                start_idx (int, optional): Start index for peak detection.
-                    Default is 0.
-                end_idx (int, optional): End index for peak detection. Defaults
-                    to the signal length.
-                overwrite (bool): Overwrite an existing PeaksSet. Default is
-                    False.
-                signal_io (tuple, optional): Tuple of (input_signal_key,
-                    baseline_key). Default is (("env", "baseline"),).
+        Parameters
+        ----------
+        threshold : int, optional
+            Minimum peak height of the envelope. Default is 0.
+        prominence_factor : float, optional
+            Minimum prominence, as a multiple of the sum of the 75th and
+            50th percentiles of the envelope above baseline. Default is
+            0.5.
+        min_peak_width_s : int | None, optional
+            Minimum peak width in samples. Default is
+            None, which uses ``fs // 5`` (0.2 s).
+        peak_set_name : str, optional
+            Name of the PeaksSet. Default is ``"breaths"``.
+        start_idx : int, optional
+            First sample to search. Default is 0.
+        end_idx : int | None, optional
+            End of the search (exclusive). Default is None, the end of the
+            signal.
+        overwrite : bool, optional
+            If True, replace an existing PeaksSet. Default is True.
+        signal_io : tuple[tuple[str | None, str], ...], optional
+            One ``(envelope, baseline)`` pair of signal names per
+            input. Default is ``(("env", "baseline"),)``.
+
+        Raises
+        ------
+        ValueError
+            If the envelope is missing or the indices are out of range.
         """
         if signal_io[0][0] not in self._y_data:
             msg = f"Envelope ({signal_io[0][0]}) not yet defined."
@@ -849,24 +1008,36 @@ class TimeSeries:
     def link_peak_set(
         self,
         peak_set_name: str,
-        t_reference_peaks: np.ndarray,
+        t_reference_peaks: NDArray[np.float64],
         linked_peak_set_name: str | None = None,
     ) -> None:
-        """Find the peaks closest in time to the provided peaks.
+        """Link peaks in a PeaksSet to reference peak timings.
 
-            Find the peaks in the PeaksSet with the peak_set_name closest in time
-            to the provided peak timings in t_reference_peaks.
-            The results are
-            stored in a new PeaksSet object in the self.peaks dict under the key
-            linked_peak_set_name. If no linked_peak_set_name is provided, the key
-            is set to peak_set_name + "_linked".
+        For each reference time in the provided `t_reference_peaks` array of
+        reference peak timings, the function selects the nearest peak in the
+        ``self.peaks[peak_set_name]`` peakset.
+
+        The selected peaks, including quality results, are stored as a new
+        PeaksSet.
+
+        See :func:`resurfemg.postprocessing.event_detection.find_linked_peaks`
+        for details on the linking algorithm.
 
 
-        Args:
-                peak_set_name (str): PeaksSet name in self.peaks dict.
-                t_reference_peaks (numpy.ndarray): Reference peak timings.
-                linked_peak_set_name (str, optional): Name of the new PeaksSet.
-                    Defaults to peak_set_name + "_linked".
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet to select from.
+        t_reference_peaks : NDArray[np.float64]
+            Reference peak times in seconds, e.g. from another channel.
+        linked_peak_set_name : str | None, optional
+            Name of the new PeaksSet. Default is None, which uses
+            ``peak_set_name + "_linked"``.
+
+        Raises
+        ------
+        KeyError
+            If ``peak_set_name`` does not exist.
         """
         if peak_set_name not in self.peaks:
             msg = "Non-existent PeaksSet key"
@@ -892,30 +1063,58 @@ class TimeSeries:
         peak_set_name: str,
         include_aub: bool = True,
         aub_window_s: int | None = None,
-        aub_reference_signal: np.ndarray | tuple[np.ndarray, np.ndarray] | None = None,
+        aub_reference_signal: np.ndarray
+        | tuple[np.ndarray, np.ndarray]
+        | None = None,
         parameter_name: str | None = None,
         signal_io: tuple[str, ...] = ("baseline",),
     ) -> None:
-        """Calculate the time product, i.e. area under the curve for a PeaksSet.
+        """Compute the time product of each peak in a PeaksSet.
 
-            The results are stored as
-            self.peaks[peak_set_name].peak_df[parameter_name]. If no parameter_name
-            is provided, parameter_name = "time_product".
+        The time product is the area between the PeaksSet signal and the
+        baseline from each start to end index (see
+        :func:`resurfemg.postprocessing.features.time_product`).
+
+        The results are stored under the column ``parameter_name`` in the
+        ``peak_df`` DataFrame of the PeaksSet specified by ``peak_set_name``:
+        `self.peaks[peak_set_name].peak_df[parameter_name]`.
+        ``parameter_name`` defaults to ``"time_product"``.
+
+        If ``include_aub`` is True, the area under the baseline is added and
+        also stored in the ``AUB`` and ``aub_y_ref`` columns.
+
+        Requires ``start_idx`` and ``end_idx`` columns, which can be added with
+        :meth:`PeaksSet.detect_on_offset`.
 
 
-        Args:
-                peak_set_name (str): PeaksSet name in self.peaks dict.
-                include_aub (bool): Include the area under the baseline in the
-                    time product. Default is True.
-                aub_window_s (int, optional): Window length in samples for
-                    finding the local extreme. Defaults to 5 * fs.
-                aub_reference_signal (numpy.ndarray, optional): Reference signal
-                    for the local extreme. If None, the PeaksSet signal is used.
-                parameter_name (str, optional): Column name in
-                    self.peaks[peak_set_name].peak_df. Defaults to
-                    "time_product".
-                signal_io (tuple, optional): Tuple where the first element is the
-                    baseline signal key. Default is ("baseline",).
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet.
+        include_aub : bool, optional
+            If True, add the area under the baseline. Default is True.
+        aub_window_s : int | None, optional
+            Samples on each side of the peak to search for the AUB
+            reference level. Default is None, which uses
+            ``5 * fs``.
+        aub_reference_signal : ArrayLike | None, optional
+            Signal in which to search for the AUB reference level. Default
+            is None, the PeaksSet signal.
+        parameter_name : str | None, optional
+            Name of the output column. Default is None,
+            ``"time_product"``.
+        signal_io : tuple[str, ...], optional
+            First element: name of the baseline signal. Default is
+            ``("baseline",)``. Without a baseline, zero is used, with a
+            warning, unless ``include_aub`` is True.
+
+        Raises
+        ------
+        KeyError
+            If the PeaksSet does not exist.
+        ValueError
+            If start and end indices are missing, or the baseline is
+            missing while ``include_aub`` is True.
         """
         peak_set = self._check_peak_set(self.peaks.get(peak_set_name))
         baseline: np.ndarray
@@ -974,16 +1173,35 @@ class TimeSeries:
     def test_emg_quality(
         self,
         peak_set_name: str,
-        cutoff: dict | None = None,
+        cutoff: dict[str, float] | Literal["tolerant", "strict"] | None = None,
         skip_tests: list[str] | None = None,
         parameter_names: dict[str, str] | None = None,
         verbose: bool = True,
     ) -> None:
-        """Test EMG PeaksSet according to quality criteria in Warnaar et al. (2024).
+        """Test the quality of detected EMG peaks.
 
-        See helper_functions.data_classes_quality_assessment submodule. The
-        results are stored in the self.peaks[peak_set_name].quality_outcomes_df
-        and self.peaks[peak_set_name].quality_values_df DataFrames.
+        Runs ``data_classes_quality_assessment.test_emg_quality`` in
+        :mod:`resurfemg.helper_functions`, following Warnaar et al. (2024);
+        see the function's documentation for the tests, their requirements
+        and the cut-off keys.
+
+        Results are stored in the PeaksSet's ``quality_values_df`` and
+        ``quality_outcomes_df``, and its ``valid`` column is updated.
+
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet to test.
+        cutoff : dict[str, float] | {"tolerant", "strict"} | None, optional
+            Cut-off values: a preset name or a dict, see
+            the function above. Default is None, the tolerant preset.
+        skip_tests : list[str] | None, optional
+            Names of tests to skip. Default is None, run all.
+        parameter_names : dict[str, str] | None, optional
+            Custom names for the ECG PeaksSet, baseline signal and time
+            product column. Default is None, the default names.
+        verbose : bool, optional
+            If True, print the test values and outcomes. Default is True.
         """
         data_qa.test_emg_quality(
             self, peak_set_name, cutoff, skip_tests, parameter_names, verbose
@@ -992,16 +1210,38 @@ class TimeSeries:
     def test_pocc_quality(
         self,
         peak_set_name: str,
-        cutoff: dict | None = None,
+        cutoff: dict[str, float] | Literal["tolerant", "strict"] | None = None,
         skip_tests: list[str] | None = None,
         parameter_names: dict[str, str] | None = None,
         verbose: bool = True,
     ) -> None:
-        """Test ventilator PeaksSet according to quality criteria in Warnaar et al. (2024).
+        """Test the quality of detected occlusion manoeuvres (Poccs).
 
-        See helper_functions.data_classes_quality_assessment submodule. The
-        results are stored in the self.peaks[peak_set_name].quality_outcomes_df
-        and self.peaks[peak_set_name].quality_values_df DataFrames.
+        Runs ``data_classes_quality_assessment.test_pocc_quality`` in
+        :mod:`resurfemg.helper_functions`, following Warnaar et al. (2024),
+        on a Pocc PeaksSet in this ventilator pressure channel
+        for details on the tests and their requirements.
+
+        See the documentation for the function for the tests, their
+        requirements and the cut-off keys.
+
+        Results are stored in the PeaksSet's ``quality_values_df`` and
+        ``quality_outcomes_df``, and its ``valid`` column is updated.
+
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the Pocc PeaksSet to test.
+        cutoff : dict[str, float] | {"tolerant", "strict"} | None, optional
+            Cut-off values: a preset name or a dict, see
+            the function above. Default is None, the tolerant preset.
+        skip_tests : list[str] | None, optional
+            Names of tests to skip. Default is None, run all.
+        parameter_names : dict[str, str] | None, optional
+            Custom names for the ventilator breath PeaksSet and the time
+            product column. Default is None, the default names.
+        verbose : bool, optional
+            If True, print the test values and outcomes. Default is True.
         """
         data_qa.test_pocc_quality(
             self, peak_set_name, cutoff, skip_tests, parameter_names, verbose
@@ -1013,15 +1253,41 @@ class TimeSeries:
         linked_timeseries: TimeSeries,
         linked_peak_set_name: str,
         parameter_names: dict[str, str] | None = None,
-        cutoff: dict[str, float] | None = None,
+        cutoff: dict[str, float] | Literal["tolerant", "strict"] | None = None,
         skip_tests: list[str] | None = None,
         verbose: bool = True,
     ) -> None:
-        """Test number of detected breaths in the native PeaksSet.
+        """Test a PeaksSet against a linked PeaksSet in another channel.
 
-        See helper_functions.data_classes_quality_assessment submodule. The
-        results are stored in the self.peaks[peak_set_name].quality_outcomes_df
-        and self.peaks[peak_set_name].quality_values_df DataFrames.
+        Runs ``data_classes_quality_assessment.test_linked_peak_sets`` in
+        :mod:`resurfemg.helper_functions`. The following checks are performed:
+
+        - check the number of detected peaks against the respiratory rate of
+        the linked channel
+        - check the timing of each peak against the linked peak at the same
+        position.
+
+        Results are stored in the native PeaksSet's ``quality_values_df``
+        and ``quality_outcomes_df``, and its ``valid`` column is updated.
+
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet to test.
+        linked_timeseries : TimeSeries
+            TimeSeries holding the linked PeaksSet.
+        linked_peak_set_name : str
+            Name of the linked PeaksSet in ``linked_timeseries.peaks``.
+        parameter_names : dict[str, str] | None, optional
+            Custom name for ``"rr"``, the respiratory rate in
+            ``linked_timeseries.param``. Default is None, ``"rr"``.
+        cutoff : dict[str, float] | {"tolerant", "strict"} | None, optional
+            Cut-off values: a preset name or a dict, see
+            the function above. Default is None, the tolerant preset.
+        skip_tests : list[str] | None, optional
+            Names of tests to skip. Default is None, run all.
+        verbose : bool, optional
+            If True, print the test values and outcomes. Default is True.
         """
         data_qa.test_linked_peak_sets(
             self,
@@ -1043,25 +1309,28 @@ class TimeSeries:
         plot_ci: bool = False,
         **kwargs,
     ) -> None:
-        """Plot the indicated signals in the provided axes.
+        """Plot a signal over the full recording.
 
-            By default the most
-            advanced signal type (envelope > clean > filt > raw) is plotted in the
-            provided colours.
+        By default the most advanced signal type
+        (envelope > clean > filt > raw) is plotted in the provided colours.
 
-
-        Args:
-                axes (matplotlib.Axes, optional): Matplotlib Axes object. If None,
-                    a new figure is created.
-                signal_io (tuple, optional): Tuple where the first element is the
-                    input signal type. Default is (None,), which resolves to the
-                    most advanced available type.
-                colors (list, optional): Colors for 1) the signal, 2) the
-                    baseline.
-                baseline_bool (bool): Plot the baseline. Default is True.
-                plot_ci (bool): Plot the confidence interval of the envelope.
-                    Default is False.
-                **kwargs: Accepts deprecated ``signal_type`` argument.
+        Parameters
+        ----------
+        axes : Axes | None, optional
+            Axes to plot on. Default is None, a new figure.
+        signal_io : tuple[str | None, ...], optional
+            First element: name of the signal to plot. Default is
+            ``(None,)``, the most processed signal available
+            (``"env"`` > ``"clean"`` > ``"filt"`` > ``"raw"``).
+        colors : list[str] | None, optional
+            Colours of the signal and the baseline. Default is None,
+            Matplotlib's tab colours.
+        baseline_bool : bool, optional
+            If True, also plot ``self["baseline"]``. Default is True.
+        plot_ci : bool, optional
+            If True, also plot ``self["env_ci"]``. Default is False.
+        **kwargs
+            Deprecated: ``signal_type``, the signal name.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -1108,32 +1377,41 @@ class TimeSeries:
     def plot_markers(
         self,
         peak_set_name: str,
-        axes: Axes | np.ndarray | None = None,
+        axes: Axes | NDArray[np.object_] | None = None,
         valid_only: bool = False,
         colors: str | list[str] | None = None,
         markers: str | list[str] | None = None,
         n_peaks_to_plot: int | None = None,
     ) -> None:
-        """Plot the markers for the peak set.
+        """Plot markers at the peaks and their start and end indices.
 
-            Plot the markers for the peak set in the provided axes in the
-            provided colours using the provided markers.
+        Start and end markers are plotted only if the PeaksSet has
+        ``start_idx`` and ``end_idx`` columns.
 
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet.
+        axes : Axes | NDArray[np.object_] | None, optional
+            One Axes, or one Axes per peak. With one Axes,
+            all markers are plotted on it; with one per peak, each peak's
+            markers go on its own Axes, e.g. from :meth:`plot_peaks`.
+        valid_only : bool, optional
+            If True, plot only peaks marked valid. Default is False.
+        colors : str | list[str] | None, optional
+            Colours of the peak, start and end markers; with fewer than
+            three, the last one is repeated. Default is None, red.
+        markers : str | list[str] | None, optional
+            Marker styles, repeated like ``colors``. Default is None,
+            ``"*"``.
+        n_peaks_to_plot : int | None, optional
+            Number of peaks to plot. Default is None, which plots all
+            peaks.
 
-        Args:
-                peak_set_name (str): PeaksSet name in self.peaks dict.
-                axes (matplotlib.Axes or numpy.ndarray, optional): Matplotlib
-                    Axes object. If None, a new figure is created.
-                valid_only (bool): When True, only valid peaks are plotted.
-                    Default is False.
-                colors (str or list, optional): One color or list of up to 3
-                    colors for peak, start, and end markers. If 2 colors are
-                    provided, start and end share the same color.
-                markers (str or list, optional): One marker or list of up to 3
-                    markers for peak, start, and end. If 2 markers are provided,
-                    start and end share the same marker.
-                n_peaks_to_plot (int, optional): Number of peaks to plot.
-                    If None, all peaks are plotted. Default is None.
+        Raises
+        ------
+        KeyError
+            If the PeaksSet does not exist.
         """
         if peak_set_name not in self.peaks:
             msg = "Non-existent PeaksSet key"
@@ -1219,7 +1497,7 @@ class TimeSeries:
     def plot_peaks(
         self,
         peak_set_name: str,
-        axes: Axes | np.ndarray | None = None,
+        axes: Axes | NDArray[np.object_] | None = None,
         signal_io: tuple[str | None, ...] = (None,),
         margin_s: int | None = None,
         valid_only: bool = False,
@@ -1229,34 +1507,45 @@ class TimeSeries:
         n_peaks_to_plot: int | None = None,
         **kwargs,
     ) -> None:
-        """Plot the indicated peaks in the provided axes.
+        """Plot each peak, from start to end index, on its own Axes.
 
-            The function creates one subplot per peak in the provided axes.
-            For each peak, the function plots the portion of signal around the peak specified by the margin_s argument.
-            No peak markers are plotted.
+        By default the most advanced signal type is plotted in the provided
+        colours (envelope > clean > filt > raw).
 
-            By default the most advanced signal type (envelope > clean > filt > raw)
-            is plotted in the provided colours.
+        Requires ``start_idx`` and ``end_idx`` columns in the PeaksSet.
 
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet.
+        axes : Axes | NDArray[np.object_] | None, optional
+            One Axes per peak. Default is None, a new figure with one
+            column per peak.
+        signal_io : tuple[str | None, ...], optional
+            First element: name of the signal to plot. Default is
+            ``(None,)``, the PeaksSet signal.
+        margin_s : int | None, optional
+            Samples to show before and after each peak.
+            Default is None, which uses ``fs // 2`` (0.5 s).
+        valid_only : bool, optional
+            If True, plot only peaks marked valid. Default is False.
+        colors : list[str] | None, optional
+            Colours of the signal and the baseline. Default is None,
+            Matplotlib's tab colours.
+        baseline_bool : bool, optional
+            If True, also plot ``self["baseline"]``. Default is True.
+        plot_ci : bool, optional
+            If True, also plot ``self["env_ci"]``. Default is False.
+        n_peaks_to_plot : int | None, optional
+            Number of peaks to plot. Default is None, which plots all
+            peaks.
+        **kwargs
+            Deprecated: ``signal_type``, the signal name.
 
-        Args:
-                peak_set_name (str): The name of the peak set to be plotted.
-                axes (matplotlib.Axes or numpy.ndarray, optional): Matplotlib
-                    Axes object. If None, a new figure is created.
-                signal_io (tuple, optional): Tuple where the first element is the
-                    input signal type. Default is (None,).
-                margin_s (int, optional): Margins in samples before peak onset
-                    and after peak offset. Defaults to fs // 2.
-                valid_only (bool): When True, only valid peaks are plotted.
-                    Default is False.
-                colors (list, optional): Colors for 1) the signal, 2) the
-                    baseline.
-                baseline_bool (bool): Plot the baseline. Default is True.
-                plot_ci (bool): Plot the confidence interval of the envelope.
-                    Default is False.
-                n_peaks_to_plot (int, optional): Number of peaks to plot.
-                    If None, all peaks are plotted. Default is None.
-                **kwargs: Accepts deprecated ``signal_type`` argument.
+        Raises
+        ------
+        KeyError
+            If the PeaksSet does not exist.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -1330,26 +1619,35 @@ class TimeSeries:
     def plot_curve_fits(
         self,
         peak_set_name: str,
-        axes: Axes | np.ndarray | None,
+        axes: Axes | NDArray[np.object_],
         valid_only: bool = False,
         colors: list[str] | None = None,
         n_peaks_to_plot: int | None = None,
     ) -> None:
-        """Plot the curve-fits for the peak set.
+        """Plot the fitted bell curves of the peaks.
 
-            Plot the curve-fits for the peak set in the provided axes in the
-            provided colours.
+        Requires the ``bell_*`` columns stored by :meth:`test_emg_quality`
+        (the ``curve_fit`` test).
 
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet.
+        axes : Axes | NDArray[np.object_]
+            One Axes, or one Axes per peak.
+        valid_only : bool, optional
+            If True, plot only peaks marked valid. Default is False.
+        colors : list[str] | None, optional
+            The first colour is used for the curves. Default is None,
+            green.
+        n_peaks_to_plot : int | None, optional
+            Number of peaks to plot. Default is None, which plots all
+            peaks.
 
-        Args:
-                peak_set_name (str): PeaksSet name in self.peaks dict.
-                axes (matplotlib.Axes or numpy.ndarray): Matplotlib Axes object.
-                valid_only (bool): When True, only valid peaks are plotted.
-                    Default is False.
-                colors (str or list, optional): One color or list of colors for
-                    the fitted curve.
-                n_peaks_to_plot (int, optional): Number of peaks to plot.
-                    If None, all peaks are plotted. Default is None.
+        Raises
+        ------
+        KeyError
+            If the PeaksSet does not exist or lacks the fit parameters.
         """
         peak_set = self._check_peak_set(self.peaks.get(peak_set_name))
 
@@ -1426,24 +1724,38 @@ class TimeSeries:
         n_peaks_to_plot: int | None = None,
         **kwargs,
     ) -> None:
-        """Plot the area under the baseline (AUB) for the peak set.
+        """Outline the area under the baseline (AUB) of each peak.
 
-            Plot the area under the baseline (AUB) for the peak set in the provided
-            axes in the provided colours.
+        Draws the AUB reference level from start to end index, and vertical
+        lines from the signal to that level. Requires the ``aub_y_ref``
+        column stored by :meth:`calculate_time_products`.
 
+        Parameters
+        ----------
+        peak_set_name : str
+            Name of the PeaksSet.
+        axes : Axes | NDArray[np.object_]
+            One Axes, or one Axes per peak.
+        signal_io : tuple[str | None, ...] | None, optional
+            First element: name of the signal the vertical lines start
+            from; None uses the PeaksSet signal. Required unless the
+            deprecated ``signal_type`` is given.
+        valid_only : bool, optional
+            If True, plot only peaks marked valid. Default is False.
+        colors : list[str] | None, optional
+            The first colour is used. Default is None, cyan.
+        n_peaks_to_plot : int | None, optional
+            Number of peaks to plot. Default is None, which plots all
+            peaks.
+        **kwargs
+            Deprecated: ``signal_type``, the signal name.
 
-        Args:
-                peak_set_name (str): PeaksSet name in self.peaks dict.
-                axes (matplotlib.Axes or numpy.ndarray): Matplotlib Axes object.
-                signal_io (tuple, optional): Tuple where the first element is the
-                    input signal type.
-                valid_only (bool): When True, only valid peaks are plotted.
-                    Default is False.
-                colors (str or list, optional): One color or list of up to 3
-                    colors for the markers.
-                n_peaks_to_plot (int, optional): Number of peaks to plot.
-                    If None, all peaks are plotted. Default is None.
-                **kwargs: Accepts deprecated ``signal_type`` argument.
+        Raises
+        ------
+        KeyError
+            If the PeaksSet does not exist or the AUB was not computed.
+        ValueError
+            If ``signal_io`` is not given.
         """
         if "signal_type" in kwargs:
             warnings.warn(
@@ -1530,7 +1842,27 @@ class TimeSeries:
                 )
 
     def _check_peak_set(self, peak_set: PeaksSet | None) -> PeaksSet:
-        """Check if the provided peak set is valid and return it."""
+        """Return ``peak_set`` if it is a non-empty PeaksSet.
+
+        Parameters
+        ----------
+        peak_set : PeaksSet | None
+            Result of ``self.peaks.get(name)``.
+
+        Returns
+        -------
+        PeaksSet
+            The same PeaksSet.
+
+        Raises
+        ------
+        KeyError
+            If ``peak_set`` is None (the name does not exist).
+        TypeError
+            If ``peak_set`` is not a PeaksSet.
+        Warning
+            If the PeaksSet has no peaks (raised as an exception).
+        """
         if peak_set is None:
             msg = "Non-existent PeaksSet key"
             raise KeyError(msg)
@@ -1546,11 +1878,50 @@ class TimeSeries:
 class TimeSeriesGroup:
     """Data class to store, process, and plot time series data.
 
-    TimeSeriesGroup is a collection of TimeSeries objects. Enclosed TimeSeries objects can be
-    indexed by index number or channel label.
-    TimeSeries methods in TimeSeriesGroup._available_methods can be run on all
-    or a subset of the TimeSeries objects through the TimeSeriesGroup.run
-    method.
+    TimeSeriesGroup is a collection of TimeSeries objects, each representing
+    the data for a single channel.
+    The TimeSeries objects in a TimeSeriesGroup can be indexed by index number
+    or channel label (``group[0]``, ``group["EMGdi"]``).
+
+    The TimeSeries methods in TimeSeriesGroup._available_methods can be run on
+    a subset of the channels by passing the channel indices or labels, or on
+    all channels by default.
+
+    Parameters
+    ----------
+    y_raw : ArrayLike
+        Raw signals, 1-D or 2-D. A 2-D array is oriented so that the
+        shorter dimension is channels.
+    t_data : ArrayLike | None, optional
+        Time axis in seconds. Default is None, which builds it from
+        ``fs``.
+    fs : int | None, optional
+        Sampling rate in Hz. Default is None, which derives it from
+        ``t_data``.
+    labels : list[str] | None, optional
+        One label per channel. Default is None, no labels.
+    units : list[str] | None, optional
+        One unit per channel. Default is None, ``"N/A"``.
+    verbose : bool, optional
+        If True, print information about the initialization. Default is
+        True.
+
+    Attributes
+    ----------
+    channels : list[TimeSeries]
+        One TimeSeries per channel.
+    param : dict[str, int]
+        ``"fs"``, ``"n_samp"`` and ``"n_channel"``.
+    labels : list[str | None]
+        Channel labels.
+    y_units : list[str]
+        Channel units.
+
+    Raises
+    ------
+    ValueError
+        If the data has more than 2 dimensions, neither ``t_data`` nor
+        ``fs`` is given, or ``labels`` or ``units`` has the wrong length.
     """
 
     _available_methods: ClassVar[list[str]] = [
@@ -1565,8 +1936,26 @@ class TimeSeriesGroup:
     ]
 
     @staticmethod
-    def _resolve_dims(y_raw: np.ndarray) -> tuple[np.ndarray, int, int]:
-        """Resolve the dimensions of the raw data array."""
+    def _resolve_dims(
+        y_raw: ArrayLike,
+    ) -> tuple[NDArray[np.float64], int, int]:
+        """Orient the raw data as ``(n_channel, n_samp)``.
+
+        Parameters
+        ----------
+        y_raw : ArrayLike
+            1-D or 2-D raw data.
+
+        Returns
+        -------
+        arr : NDArray[np.float64]
+            Reshaped data array with shape (n_channel, n_samp).
+        n_samp : int
+            Number of samples in the data.
+        n_channel : int
+            Number of channels in the data.
+
+        """
         arr = np.array(y_raw)
         data_shape = list(arr.shape)
         if len(data_shape) == _NDIM_VECTOR:
@@ -1583,9 +1972,29 @@ class TimeSeriesGroup:
 
     @staticmethod
     def _resolve_time(
-        t_data: np.ndarray | None, fs: int | None, n_samp: int
-    ) -> tuple[np.ndarray, int]:
-        """Resolve the time axis and sampling rate from the provided time data and sampling rate."""
+        t_data: ArrayLike | None, fs: int | None, n_samp: int
+    ) -> tuple[NDArray[np.float64], int]:
+        """Resolve the provided time axis and sampling rate.
+
+        Parameters
+        ----------
+        t_data : ArrayLike or None
+            The time axis data. If None, it will be generated from the sampling
+            rate and number of samples.
+        fs : int or None
+            The sampling rate in Hz. If None, it will be inferred from the
+            time axis data.
+        n_samp : int
+            The number of samples in the data.
+
+        Returns
+        -------
+        t_arr : NDArray[np.float64]
+            The resolved time axis data.
+        fs : int
+            The resolved sampling rate.
+
+        """
         if t_data is None and fs is None:
             msg = "Either time data (t_data) or sampling rate (fs) must be provided."
             raise ValueError(msg)
@@ -1606,11 +2015,33 @@ class TimeSeriesGroup:
     def _resolve_labels_units(
         labels: list[str] | None, units: list[str] | None, n_channel: int
     ) -> tuple[list, list]:
-        """Resolve the labels and units for the channels from the provided labels and units lists."""
+        """Resolve the labels and units for the provided channels.
+
+        Parameters
+        ----------
+        labels : list[str] | None
+            The labels for the channels.
+            If None, default labels will be generated.
+        units : list[str] | None
+            The units for the channels.
+            If None, default units will be generated.
+        n_channel : int
+            The number of channels.
+
+        Returns
+        -------
+        out_labels : list
+            The resolved labels for the channels.
+        out_units : list
+            The resolved units for the channels.
+
+        """
         if labels is None:
             out_labels = n_channel * [None]
         elif len(labels) != n_channel:
-            msg = "Number of labels does not match the number of data channels."
+            msg = (
+                "Number of labels does not match the number of data channels."
+            )
             raise ValueError(msg)
         else:
             out_labels = labels
@@ -1625,24 +2056,31 @@ class TimeSeriesGroup:
 
     def _resolve_channels(
         self,
-        channels: int | str | list | np.ndarray | None,
+        channels: CHANNEL_TYPE,
         *,
         default: list | None = None,
     ) -> list:
         """Normalize a channel specifier into a list of validated keys.
 
-        Args:
-            channels: A single channel key (int or str), a list/array of
-                keys, or None. When None, ``default`` is used; if ``default``
-                is also None, all channels are selected.
-            default: Channel keys to fall back to when ``channels`` is None.
+        Parameters
+        ----------
+        channels : int | str | list | NDArray | None
+            A single channel key (int or str), a list/array of
+            keys, or None. When None, ``default`` is used; if ``default``
+            is also None, all channels are selected.
+        default : list | None, optional
+            Channel keys to fall back to when ``channels`` is None.
 
-        Returns:
-            list: Validated channel keys.
+        Returns
+        -------
+        list
+            Validated channel keys.
 
-        Raises:
-            ValueError: If ``channels`` has an unsupported type or contains a
-                key that is not a valid channel.
+        Raises
+        ------
+        ValueError
+            If ``channels`` has an unsupported type or contains a key that
+            is not a valid channel.
         """
         if channels is None:
             if default is None:
@@ -1671,14 +2109,18 @@ class TimeSeriesGroup:
         def envelope(
             self,
             *,
-            channel_idxs: list[int] | np.ndarray | None = None,
+            channel_idxs: list[int] | NDArray[np.integer] | None = None,
             env_window: int | None = None,
             env_type: str | None = None,
             signal_io: tuple[str, str] = ("clean", "env"),
             ci_alpha: float | None = None,
             **kwargs,
         ) -> None:
-            """Calculate the envelope of the indicated channels."""
+            """Run :meth:`TimeSeries.envelope` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -1696,7 +2138,13 @@ class TimeSeriesGroup:
             perc_window: int | None = None,
             **kwargs,
         ) -> None:
-            """Calculate the baseline of the indicated channels."""
+            """Calculate the baseline of the indicated channels.
+
+            Run :meth:`TimeSeries.baseline` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -1711,7 +2159,13 @@ class TimeSeriesGroup:
             plot_ci: bool = False,
             **kwargs,
         ) -> None:
-            """Plot the indicated channels in the provided axes."""
+            """Plot the indicated channels in the provided axes.
+
+            Run :meth:`TimeSeries.plot_full` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -1719,7 +2173,7 @@ class TimeSeriesGroup:
             self,
             *,
             channel_idxs: list[int] | np.ndarray | None = None,
-            peak_set_name: str | list[str],
+            peak_set_name: str,
             axes: Axes | np.ndarray | None = None,
             signal_io: tuple[str | None, ...] = (None,),
             margin_s: int | None = None,
@@ -1730,7 +2184,13 @@ class TimeSeriesGroup:
             n_peaks_to_plot: int | None = None,
             **kwargs,
         ) -> None:
-            """Plot peak windows for the indicated channels."""
+            """Plot peak windows for the indicated channels.
+
+            Run :meth:`TimeSeries.plot_peaks` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -1738,14 +2198,20 @@ class TimeSeriesGroup:
             self,
             *,
             channel_idxs: list[int] | np.ndarray | None = None,
-            peak_set_name: str | list[str],
+            peak_set_name: str,
             axes: Axes | np.ndarray | None = None,
             valid_only: bool = False,
             colors: str | list[str] | None = None,
             markers: str | list[str] | None = None,
             n_peaks_to_plot: int | None = None,
         ) -> None:
-            """Plot peak markers for the indicated channels."""
+            """Plot peak markers for the indicated channels.
+
+            Run :meth:`TimeSeries.plot_markers` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -1758,7 +2224,13 @@ class TimeSeriesGroup:
             peak_set_name: str,
             overwrite: bool = True,
         ) -> None:
-            """Store a PeaksSet on the indicated channels."""
+            """Store a PeaksSet on the indicated channels.
+
+            Run :meth:`TimeSeries.set_peaks` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -1788,17 +2260,9 @@ class TimeSeriesGroup:
         units: list[str] | None = None,
         verbose: bool = True,
     ) -> None:
-        """Initialize the TimeSeriesGroup object.
+        """Split the data into one TimeSeries per channel.
 
-        Args:
-                y_raw (numpy.ndarray): Raw signal data.
-                t_data (numpy.ndarray, optional): Time axis data. If None,
-                    generated from fs.
-                fs (int, optional): Sampling rate. If None, calculated from
-                    t_data.
-                labels (list, optional): List of labels, one per channel.
-                units (list, optional): List of signal units, one per channel.
-                verbose: bool, optional: If True, print information about the initialization.
+        See the class docstring for parameters and raised exceptions.
         """
         self.channels = []
         self.fs: int
@@ -1866,7 +2330,7 @@ class TimeSeriesGroup:
 
                 setattr(cls, method_name, make_wrapper(method_name, source))
 
-    def __getitem__(self, key: int | str | None) -> TimeSeries:
+    def __getitem__(self, key: int | np.integer | str) -> TimeSeries:
         if isinstance(key, int):
             return self.channels[key]
         if isinstance(key, str):
@@ -1882,24 +2346,31 @@ class TimeSeriesGroup:
         return iter(self.channels)
 
     def to_numpy(
-        self, channel_idxs: int | np.ndarray | None = None, signal_io: tuple = (None,)
+        self,
+        channel_idxs: int | np.ndarray | None = None,
+        signal_io: tuple = (None,),
     ) -> np.ndarray:
-        """Convert the TimeSeriesGroup to a numpy array.
+        """Stack one signal of the selected channels into an array.
 
-            The output is a 2D
-            array with the shape (n_channels, n_samples). The signal type is
-            determined by the signal_io parameter. If signal_io is (None,), the
-            most advanced signal type (envelope > clean > filt > raw) is used.
+        The output is a 2D array with the shape (n_channels, n_samples).
+        The signal type is determined by the signal_io parameter.
+        If signal_io is (None,), the most advanced signal type is used
+        (envelope > clean > filt > raw).
 
 
-        Args:
-                channel_idxs (numpy.ndarray or int, optional): Channel indices to
-                    include. If None, all channels are used.
-                signal_io (tuple, optional): Tuple where the first element is the
-                    input signal type. Default is (None,).
+        Parameters
+        ----------
+        channel_idxs : int | NDArray | None, optional
+            Channel indices. Default is None, all channels.
+        signal_io : tuple, optional
+            First element: name of the signal, see
+            :meth:`TimeSeries.signal_type_data`. Default is ``(None,)``,
+            the most processed signal of each channel.
 
-        Returns:
-                numpy.ndarray: 2D array of shape (n_channels, n_samples).
+        Returns
+        -------
+        NDArray
+            Array of shape ``(n_channels, n_samples)``.
         """
         if channel_idxs is None:
             channel_idxs = np.arange(self.param["n_channel"])
@@ -1913,8 +2384,29 @@ class TimeSeriesGroup:
         )
 
     @staticmethod
-    def _check_plot_kwargs(method: str, channel_idxs: np.ndarray, kwargs: dict) -> None:
-        """Validate and auto-create axes for plot_* methods."""
+    def _check_plot_kwargs(
+        method: str, channel_idxs: np.ndarray, kwargs: dict
+    ) -> None:
+        """Check, and if missing create, the axes for a ``plot_*`` method.
+
+        Creates one row of axes per channel if ``kwargs`` has no ``axes``,
+        and updates ``kwargs`` in place.
+
+        Parameters
+        ----------
+        method : str
+            Name of the plot method.
+        channel_idxs : np.ndarray
+            Selected channel indices.
+        kwargs : dict
+            Keyword arguments for the plot method.
+
+        Raises
+        ------
+        ValueError
+            If there are fewer axes rows than channels, or a peak plot has
+            no ``peak_set_name``.
+        """
         _n_channels = len(channel_idxs)
         if "axes" not in kwargs:
             _, kwargs["axes"] = plt.subplots(
@@ -1951,12 +2443,17 @@ class TimeSeriesGroup:
                 kwargs["peak_set_name"] = [kwargs["peak_set_name"][0]] * _n_channels
 
     def _check_channel_idxs(
-        self, channel_idxs: list[int] | np.ndarray | None, method: str
+        self,
+        channel_idxs: list[int] | np.ndarray | None,
+        method: str,
     ) -> np.ndarray:
         return np.asarray(self._resolve_channels(channel_idxs))
 
     def _run_wrapper(
-        self, method: str, channel_idxs: list[int] | np.ndarray | None = None, **kwargs
+        self,
+        method: str,
+        channel_idxs: list[int] | np.ndarray | None = None,
+        **kwargs,
     ) -> None:
         if method not in self._available_methods:
             msg = "Invalid method"
@@ -1991,9 +2488,29 @@ class TimeSeriesGroup:
             getattr(self.channels[channel_idx], method)(**_kwargs)
 
     def run(
-        self, method: str, channel_idxs: list[int] | np.ndarray | None = None, **kwargs
+        self,
+        method: str,
+        channel_idxs: list[int] | np.ndarray | None = None,
+        **kwargs,
     ) -> None:
-        """LEGACY - Run the indicated method on the indicated channels with the provided kwargs."""
+        """Run a TimeSeries method on the selected channels (deprecated).
+
+        Use ``group.<method>(channel_idxs=..., **kwargs)`` instead.
+
+        Parameters
+        ----------
+        method : str
+            Name of a method in ``_available_methods``.
+        channel_idxs : list[int] | np.ndarray | None, optional
+            Channel indices. Default is None, all channels.
+        **kwargs
+            Arguments passed on to the method.
+
+        Raises
+        ------
+        ValueError
+            If ``method`` is not available.
+        """
         warnings.warn(
             "\n".join(
                 wrap(
@@ -2011,19 +2528,32 @@ class TimeSeriesGroup:
 
 
 class EmgDataGroup(TimeSeriesGroup):
-    """Child-class of TimeSeriesGroup to store and handle emg data in.
+    """Store and process multichannel EMG data.
 
-    Includes additional methods filter_emg, gating, and wavelet_denoising. Enclosed
-    TimeSeries objects can be indexed by index number or channel label.
-    TimeSeries methods in TimeSeriesGroup._available_methods can be run on all
-    or a subset of the TimeSeries objects through the TimeSeriesGroup.run
-    method.
-    When running ECG elimination methods (gating, wavelet_denoising) and no ECG
-    channel or ecg_raw is provided, EmgDataGroup.ecg_idx is used to detect the
-    QRS peak locations. ecg_idx is auto-detected from the labels on
-    EmgDataGroup initialization, or can be set with the set_ecg_idx method.
-    When no ECG channel is provided, the raw signal per TimeSeries object is
-    used.
+    Adds the EMG methods ``filter_emg``, ``get_ecg_peaks``, ``gating``,
+    ``wavelet_denoising`` and ``detect_emg_breaths`` to
+    :class:`TimeSeriesGroup`.
+
+    The EMG methods are callable per channel like the other group methods; see
+    :class:`TimeSeriesGroup` for details.
+
+
+    When running ECG elimination methods (:meth:`gating`,
+    :meth:`wavelet_denoising`) without providing an ECG channel, the ECG signal
+    is auto-detected from the labels that were set on :class:`EmgDataGroup`
+    during initialization, or manually set with the :meth:`set_ecg_idx` method
+    If no ECG channel is available, the raw signal per TimeSeries object is
+    used to detect the QRS peaks.
+
+    Parameters
+    ----------
+    y_raw, t_data, fs, labels, units, verbose
+        See :class:`TimeSeriesGroup`.
+
+    Attributes
+    ----------
+    ecg_idx : int | None
+        Index of the ECG channel, or None.
     """
 
     _available_methods: ClassVar[list[str]] = [
@@ -2071,7 +2601,13 @@ class EmgDataGroup(TimeSeriesGroup):
             order: int = 3,
             **kwargs,
         ) -> None:
-            """Apply EMG band-pass filtering to the indicated channels."""
+            """Apply EMG band-pass filtering to the indicated channels.
+
+            Run :meth:`TimeSeries.filter_emg` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -2084,7 +2620,13 @@ class EmgDataGroup(TimeSeriesGroup):
             overwrite: bool = True,
             name: str = "ecg",
         ) -> None:
-            """Detect and store ECG peaks for the indicated channels."""
+            """Detect and store ECG peaks for the indicated channels.
+
+            Run :meth:`TimeSeries.get_ecg_peaks` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -2098,7 +2640,13 @@ class EmgDataGroup(TimeSeriesGroup):
             fill_method: int = 3,
             **kwargs,
         ) -> None:
-            """Remove ECG artefacts from the indicated channels using gating."""
+            """Remove ECG artefacts from the indicated channels using gating.
+
+            Run :meth:`TimeSeries.gating` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -2112,7 +2660,13 @@ class EmgDataGroup(TimeSeriesGroup):
             fixed_threshold: float | None = None,
             **kwargs,
         ) -> None:
-            """Remove ECG artefacts from the indicated channels with wavelets."""
+            """Remove ECG artefacts from the indicated channels with wavelets.
+
+            Run :meth:`TimeSeries.wavelet_denoising` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
@@ -2129,15 +2683,28 @@ class EmgDataGroup(TimeSeriesGroup):
             overwrite: bool = True,
             signal_io: tuple[tuple[str | None, str], ...] = (("env", "baseline"),),
         ) -> None:
-            """Detect breaths in the EMG signal envelope."""
+            """Detect EMG breaths in the indicated channels.
+
+            Run :meth:`TimeSeries.detect_emg_breaths` per selected channel.
+
+            ``channel_idxs`` selects channels by index (all if None); the
+            other arguments are passed on unchanged.
+            """
 
         ...
 
     def set_ecg_idx(self, ecg_idx: int | str) -> None:
-        """Set the ECG channel index in the group.
+        """Set the channel used as ECG source.
 
-        Args:
-                ecg_idx (int or str): ECG channel index or label.
+        Parameters
+        ----------
+        ecg_idx : int | str
+            Channel index, or channel label (case-sensitive).
+
+        Raises
+        ------
+        ValueError
+            If the label is not found.
         """
         if isinstance(ecg_idx, int):
             self.ecg_idx = ecg_idx
@@ -2147,9 +2714,18 @@ class EmgDataGroup(TimeSeriesGroup):
     def _check_ecg_future_warning(
         self, channel_idxs: list[int] | np.ndarray | None, kwargs: dict
     ) -> None:
-        """Handle FutureWarning and auto-ECG-peak resolution for gating/wavelet_denoising.
+        """Handle deprecated ECG arguments of gating and wavelet denoising.
 
-        Handle FutureWarning and auto-ECG-peak resolution for gating/wavelet_denoising.
+        If ECG peaks are missing or deprecated ECG arguments are given,
+        warns and detects or sets the ECG peaks first. ``kwargs`` is
+        updated in place.
+
+        Parameters
+        ----------
+        channel_idxs : list[int] | np.ndarray | None
+            Selected channel indices.
+        kwargs : dict
+            Keyword arguments of the ECG removal method.
         """
         if all(
             kwargs.get("ecg_peakset_name", "ecg") not in channel.peaks
@@ -2184,7 +2760,21 @@ class EmgDataGroup(TimeSeriesGroup):
                 self._run_wrapper("get_ecg_peaks", **ecg_kwargs)
 
     def _resolve_ecg_source(self, kwargs: dict) -> dict:
-        """Resolve the ECG source for peak detection, updating kwargs in place."""
+        """Choose the ECG source for peak detection.
+
+        Uses ``kwargs["ecg_raw"]`` if given, else the ECG channel's raw
+        signal if one is set, else each channel's own raw signal.
+
+        Parameters
+        ----------
+        kwargs : dict
+            Keyword arguments of ``get_ecg_peaks``, updated in place.
+
+        Returns
+        -------
+        dict
+            The updated ``kwargs``.
+        """
         if kwargs.get("ecg_raw") is not None:
             if self.verbose:
                 logger.warning("Provided raw ECG used for ECG peak detection.")
@@ -2206,7 +2796,26 @@ class EmgDataGroup(TimeSeriesGroup):
         order: int = 3,
         **kwargs,
     ) -> None:
-        """Apply EMG-specific filtering to the indicated channels. See TimeSeries.filter_emg."""
+        """Band-pass filter the selected channels.
+
+        Shorthand for ``filter_emg``; see :meth:`TimeSeries.filter_emg`.
+
+        Parameters
+        ----------
+        channel_idxs : list[int] | np.ndarray | None, optional
+            Channel indices. Default is None, all channels.
+        signal_io : tuple[str, str], optional
+            Names of the input and output signals. Default is
+            ``("raw", "filt")``.
+        hp_cf : float, optional
+            Lower cut-off frequency in Hz. Default is 20.
+        lp_cf : float, optional
+            Upper cut-off frequency in Hz. Default is 500.
+        order : int, optional
+            Butterworth filter order. Default is 3.
+        **kwargs
+            Passed on to :meth:`TimeSeries.filter_emg`.
+        """
         return self._run_wrapper(
             "filter_emg",
             channel_idxs=channel_idxs,
@@ -2219,11 +2828,26 @@ class EmgDataGroup(TimeSeriesGroup):
 
 
 class VentilatorDataGroup(TimeSeriesGroup):
-    """Child-class of TimeSeriesGroup to store and handle ventilator data in.
+    """Store and process ventilator data.
 
-    Default channels are "Paw"/ "Pvent", "F", and "Vvent", which are auto-
-    detected from the labels. The PEEP-level (VentilatorDataGroup.peep) is
-    auto-detected from the pressure channel when a pressure channel is set.
+    Pressure, flow and volume channels are detected from the labels
+    (exact, case-sensitive): ``"Paw"``, ``"Pvent"`` or ``"P"`` for
+    pressure; ``"F"``, ``"Flow"`` or ``"Fvent"`` for flow; ``"V"`` or
+    ``"Vvent"`` for volume.
+
+    If pressure and volume are found, PEEP is estimated with :meth:`find_peep`.
+
+    Parameters
+    ----------
+    y_raw, t_data, fs, labels, units, verbose
+        See :class:`TimeSeriesGroup`.
+
+    Attributes
+    ----------
+    p_vent_idx, f_idx, v_vent_idx : int | None
+        Indices of the pressure, flow and volume channels, or None.
+    peep : float | None
+        Estimated PEEP, or None.
     """
 
     def __init__(
@@ -2265,16 +2889,28 @@ class VentilatorDataGroup(TimeSeriesGroup):
             self.peep = None
 
     def find_peep(
-        self, pressure_idx: int | None = None, volume_idx: int | None = None
+        self,
+        pressure_idx: int | None = None,
+        volume_idx: int | None = None,
     ) -> None:
-        """Calculate PEEP.
+        """Estimate PEEP and store it in ``self.peep``.
 
-            Calculate PEEP as the median value of p_vent at end-expiration.
+        PEEP is the median pressure at end-expiration, i.e. at the local
+        minima of the volume, rounded to the nearest integer.
 
+        Parameters
+        ----------
+        pressure_idx : int | None, optional
+            Index of the pressure channel. Default is None, which uses
+            ``self.p_vent_idx``.
+        volume_idx : int | None, optional
+            Index of the volume channel. Default is None, which uses
+            ``self.v_vent_idx``.
 
-        Args:
-                pressure_idx (int): Channel index of the ventilator pressure data.
-                volume_idx (int): Channel index of the ventilator volume data.
+        Raises
+        ------
+        ValueError
+            If the pressure or volume channel is not defined.
         """
         pressure_idx = pressure_idx or self.p_vent_idx
         if pressure_idx is None:
@@ -2296,19 +2932,29 @@ class VentilatorDataGroup(TimeSeriesGroup):
         overwrite: bool = True,
         **kwargs,
     ) -> None:
-        """Find occluded breaths.
+        """Detect end-expiratory occlusion manoeuvres (Poccs).
 
-            Find end-expiratory occlusion manoeuvres in ventilator pressure
-            timeseries data. See postprocessing.event_detection submodule.
+        Uses ``event_detection.find_occluded_breaths`` and stores the
+        result as the ``"Pocc"`` PeaksSet of the pressure channel.
 
+        Parameters
+        ----------
+        pressure_idx : int | None, optional
+            Index of the pressure channel. Default is None,
+            ``self.p_vent_idx``.
+        peep : float | None, optional
+            PEEP. Default is None, ``self.peep``.
+        overwrite : bool, optional
+            If True, replace an existing ``"Pocc"`` PeaksSet. Default is
+            True.
+        **kwargs
+            Passed on to ``find_occluded_breaths``, e.g. ``start_idx``,
+            ``end_idx`` or ``prominence_factor``.
 
-        Args:
-                pressure_idx (int, optional): Channel index of the ventilator
-                    pressure data. Defaults to self.p_vent_idx.
-                peep (float, optional): PEEP level. Defaults to self.peep.
-                overwrite (bool): Overwrite existing peaks. Default is False.
-                **kwargs: Additional arguments passed to
-                    postprocessing.event_detection submodule.
+        Raises
+        ------
+        ValueError
+            If the pressure channel or PEEP is not defined.
         """
         pressure_idx = pressure_idx or self.p_vent_idx
         if pressure_idx is None:
@@ -2339,23 +2985,35 @@ class VentilatorDataGroup(TimeSeriesGroup):
         peak_set_name: str = "ventilator_breaths",
         **kwargs,
     ) -> None:
-        """Detect breath-related peaks in a specified ventilator signal.
+        """Detect ventilator breaths in one channel and store them.
 
-        Peaks are stored in the corresponding TimeSeries under the same signal.
+        Uses ``event_detection.detect_ventilator_breath`` on one channel
+        and stores the peaks, with that channel's signal, as a PeaksSet in
+        one or more channels.
 
-        Args:
-            channel_io (tuple(str | int, str | int | list)): Tuple of the input
-                and output channels. The first element is the input channel for
-                peak detection; the found peaks are stored in the channels listed
-                in the second element. If None, the volume or pressure channel is
-                used as input; in absence of these, the first channel is used.
-            overwrite (bool): Whether to overwrite existing peak set.
-            peak_set_name (str): Name of the peak set to store detected peaks.
-            **kwargs: Additional keyword arguments passed to the peak detection
-                function.
+        Parameters
+        ----------
+        channel_io : tuple[str | int, str | int | list] | None, optional
+            Input channel, and the channel(s) to store the peaks in.
+            Default is None: input is the volume channel, else the pressure
+            channel, else channel 0; output is the pressure and volume
+            channels.
+        overwrite : bool, optional
+            If True, replace an existing PeaksSet. Default is False.
+        peak_set_name : str, optional
+            Name of the PeaksSet. Default is ``"ventilator_breaths"``.
+        **kwargs
+            Passed on to ``detect_ventilator_breath``: ``start_idx``
+            (default 0), ``end_idx`` (default the last sample),
+            ``width_s`` in samples (default ``fs // 4``), ``threshold``,
+            ``prominence``, ``threshold_new`` and ``prominence_new``.
 
-        Returns:
-            None
+        Raises
+        ------
+        TypeError
+            If the input channel is not an int or str.
+        ValueError
+            If a channel is not valid.
         """
         channel_key_i = (
             channel_io[0]
@@ -2373,7 +3031,9 @@ class VentilatorDataGroup(TimeSeriesGroup):
 
         if channel_io is None:
             default_o = [
-                idx for idx in (self.p_vent_idx, self.v_vent_idx) if idx is not None
+                idx
+                for idx in (self.p_vent_idx, self.v_vent_idx)
+                if idx is not None
             ]
             channel_keys_o = self._resolve_channels(None, default=default_o)
         else:

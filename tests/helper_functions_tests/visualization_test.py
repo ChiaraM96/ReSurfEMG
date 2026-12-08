@@ -5,7 +5,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from resurfemg.data_connector.tmsisdk_lite import Poly5Reader
-from resurfemg.helper_functions.visualization import show_periodogram, show_power_spectrum, show_psd_welch
+from resurfemg.helper_functions.visualization import (
+    show_periodogram,
+    show_power_spectrum,
+    show_psd_welch,
+)
 from resurfemg.preprocessing.filtering import emg_bandpass_butter
 
 sample_emg = str(Path(__file__).resolve().parents[2] / "test_data" / "emg_data_synth_quiet_breathing.Poly5")
@@ -15,10 +19,12 @@ class TestVisualizationMethods(unittest.TestCase):
     """Test the visualization functions."""
 
     def setUp(self):
-        """Set up the test case."""
         # Common setup for all tests
+        """Set up the test case."""
         sample_read = Poly5Reader(sample_emg)
-        self.sample_emg_filtered = -emg_bandpass_butter(sample_read.samples, 1, 500, sample_read.sample_rate)
+        self.sample_emg_filtered = -emg_bandpass_butter(
+            sample_read.samples, 1, 500, sample_read.sample_rate
+        )
         self.sample_emg_filtered = self.sample_emg_filtered[: 30 * 2048]
 
     @patch("matplotlib.pyplot.show")

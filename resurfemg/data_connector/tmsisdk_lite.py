@@ -68,13 +68,12 @@ class Poly5Reader:
             logger.info("Reading file %s", self.filename)
         self._readFile(self.filename)
 
-    def read_data_MNE(  # noqa: N802
-        self,
-    ) -> mne.io.RawArray:
+    def read_data_MNE(self) -> mne.io.RawArray:
         """Return MNE RawArray given internal channel names and types.
 
-        Returns:
-            mne.io.RawArray: The raw data as an MNE RawArray object.
+        :returns: mne.io.RawArray
+        :rtype: object from an numpy.ndarray
+
         """
         streams = self.channels
         fs = self.sample_rate

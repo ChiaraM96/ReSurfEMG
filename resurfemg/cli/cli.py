@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 from argparse import ArgumentParser
-from typing import cast
 
 import resurfemg.pipelines.synthetic_data as simulate
 from resurfemg.data_connector.config import Config
@@ -108,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             config = Config(parsed.config)
             path_in = config.get_directory("root_data", path_in)
-            path_out = cast("str", config.get_directory("output_data", path_out))
+            path_out = str(config.get_directory("output_data", path_out))
         except Exception:
             logger.exception("Failed to load config")
             return 1

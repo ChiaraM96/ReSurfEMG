@@ -1,85 +1,134 @@
-"""Envelope calculation module.
+"""Extract amplitude envelopes from EMG signals.
 
-Copyright 2022 Netherlands eScience Center and University of Twente
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions extract the envelopes from EMG arrays.
+Rolling root-mean-square (RMS) and average rectified value (ARV)
+envelopes, and per-sample confidence intervals for both.
 """
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
 
-def full_rolling_rms(emg_clean: np.ndarray, window_length: int) -> np.ndarray:
-    """Compute RMS envelope on clean EMG (full).
+def full_rolling_rms(
+    emg_clean: ArrayLike, window_length: int
+) -> NDArray[np.float64]:
+    """Compute the rolling root-mean-square (RMS) envelope of an EMG signal.
 
-    This function computes a root mean squared envelope over an
-    array cleaned (filtered and ECG eliminated) EMG.
+    Uses a centred window. Near the edges the window is truncated, so
+    the output has the same length as the input.
 
-    Args:
-        emg_clean (numpy.ndarray): Samples from the EMG.
-        window_length (int): Length of the sample used as window for function.
+    Parameters
+    ----------
+    emg_clean : ArrayLike
+        1-D EMG signal, filtered and with ECG removed.
+    window_length : int
+        Window length in samples.
 
-    Returns:
-        numpy.ndarray: The root-mean-squared EMG sample data.
+    Returns
+    -------
+    NDArray[np.float64]
+        RMS envelope, same length as ``emg_clean``.
     """
     emg_clean_sqr = pd.Series(np.power(emg_clean, 2))
     return np.sqrt(emg_clean_sqr.rolling(window=window_length, min_periods=1, center=True).mean().to_numpy())
 
 
-def naive_rolling_rms(emg_clean: np.ndarray, window_length: int) -> np.ndarray:
-    """Compute RMS envelope on clean EMG (naive).
+def naive_rolling_rms(
+    emg_clean: ArrayLike, window_length: int
+) -> NDArray[np.float64]:
+    """Compute the RMS envelope of an EMG with a naive cumulative-sum method.
 
     This function computes a root mean squared envelope over an
     array `emg_clean`.
 
-    Args:
-        emg_clean (numpy.ndarray): Samples from the EMG.
-        window_length (int): Length of the sample used as window for function.
+    The envelope is calculated using a naive approach, which is faster than the
+    full rolling window approach, but may be less accurate as the output is not
+    centered and has no edge handling.
 
-    Returns:
-        numpy.ndarray: The root-mean-squared EMG sample data.
+    The output is ``window_length`` samples shorter than the input, and output
+    sample ``k`` covers input samples ``k`` to ``k + window_length - 1``.
+
+    Parameters
+    ----------
+    emg_clean : ArrayLike
+        1-D EMG signal, filtered and with ECG removed.
+    window_length : int
+        Window length in samples.
+
+    Returns
+    -------
+    NDArray[np.float64]
+        RMS envelope with ``len(emg_clean) - window_length`` samples.
     """
     x_c = np.cumsum(abs(emg_clean) ** 2)
     return np.sqrt((x_c[window_length:] - x_c[:-window_length]) / window_length)
 
 
-def full_rolling_arv(emg_clean: np.ndarray, window_length: int) -> np.ndarray:
-    """Compute ARV envelope on clean EMG.
+def full_rolling_arv(
+    emg_clean: ArrayLike, window_length: int
+) -> NDArray[np.float64]:
+    """Compute the rolling average rectified value (ARV) envelope of an EMG.
 
-    This function computes an average rectified value envelope over an
-    array `emg_clean`.
+    Uses a centred window. Near the edges the window is truncated, so
+    the output has the same length as the input.
 
-    Args:
-        emg_clean (numpy.ndarray): Samples from the EMG.
-        window_length (int): Length of the sample used as window for function.
+    Parameters
+    ----------
+    emg_clean : ArrayLike
+        1-D EMG signal, filtered and with ECG removed.
+    window_length : int
+        Window length in samples.
 
-    Returns:
-        numpy.ndarray: The average rectified value EMG sample data.
+    Returns
+    -------
+    NDArray[np.float64]
+        ARV envelope, same length as ``emg_clean``.
     """
     emg_clean_abs = pd.Series(np.abs(emg_clean))
     return np.asarray(emg_clean_abs.rolling(window=window_length, min_periods=1, center=True).mean().values)
 
 
-def rolling_rms_ci(emg_clean: np.ndarray, window_length: int, alpha: float = 0.05) -> tuple[np.ndarray, np.ndarray]:
-    """Estimate RMS confidence interval.
+def rolling_rms_ci(
+    emg_clean: ArrayLike, window_length: int, alpha: float = 0.05
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Compute a confidence interval for the rolling RMS envelope.
 
-    This function estimates the confidence interval for each window of the RMS.
+    For each centred window, a Student's t confidence interval is
+    computed for the mean of the squared signal and then square-rooted.
+    Windows are truncated near the edges, as in :func:`full_rolling_rms`.
 
-    Args:
-        emg_clean (numpy.ndarray): Samples from the EMG.
-        window_length (int): Length of the sample used as window for function.
-        alpha (float): Significance level for the confidence interval.
+    Parameters
+    ----------
+    emg_clean : ArrayLike
+        1-D EMG signal, filtered and with ECG removed.
+    window_length : int
+        Window length in samples.
+    alpha : float, optional
+        Significance level; the interval covers ``1 - alpha``. Default
+        is 0.05 (95 % interval).
 
-    Returns:
-        tuple:
-            - numpy.ndarray: Lower bound of the confidence interval.
-            - numpy.ndarray: Upper bound of the confidence interval.
+    Returns
+    -------
+    lower_ci : NDArray[np.float64]
+        Lower bound, same length as ``emg_clean``.
+    upper_ci : NDArray[np.float64]
+        Upper bound, same length as ``emg_clean``.
     """
     emg_clean_sqr = pd.Series(np.power(emg_clean, 2))
-    emg_ms = emg_clean_sqr.rolling(window=window_length, min_periods=1, center=True).mean().values
-    emg_sem = emg_clean_sqr.rolling(window=window_length, min_periods=1, center=True).sem().values
+    emg_ms = (
+        emg_clean_sqr.rolling(window=window_length, min_periods=1, center=True)
+        .mean()
+        .to_numpy(dtype=np.float64)
+    )
+    emg_sem = (
+        emg_clean_sqr.rolling(window=window_length, min_periods=1, center=True)
+        .sem()
+        .to_numpy(dtype=np.float64)
+    )
     # Calculate the confidence interval
     confidence_level = 1 - alpha
     df = window_length - 1
@@ -91,29 +140,53 @@ def rolling_rms_ci(emg_clean: np.ndarray, window_length: int, alpha: float = 0.0
     return lower_ci, upper_ci
 
 
-def rolling_arv_ci(emg_clean: np.ndarray, window_length: int, alpha: float = 0.05) -> tuple[np.ndarray, np.ndarray]:
-    """This function estimates the confidence interval for each window.
+def rolling_arv_ci(
+    emg_clean: ArrayLike, window_length: int, alpha: float = 0.05
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Compute a confidence interval for the rolling ARV envelope.
 
-    Args:
-        emg_clean (numpy.ndarray): Samples from the EMG.
-        window_length (int): Length of the sample used as window for function.
-        alpha (float): Significance level for the confidence interval.
+    For each centred window, a Student's t confidence interval is
+    computed for the mean of the rectified signal. Windows are
+    truncated near the edges, as in :func:`full_rolling_arv`.
 
-    Returns:
-        tuple:
-            - numpy.ndarray: Lower bound of the confidence interval.
-            - numpy.ndarray: Upper bound of the confidence interval.
+    Parameters
+    ----------
+    emg_clean : ArrayLike
+        1-D EMG signal, filtered and with ECG removed.
+    window_length : int
+        Window length in samples.
+    alpha : float, optional
+        Significance level; the interval covers ``1 - alpha``. Default
+        is 0.05 (95 % interval).
+
+    Returns
+    -------
+    lower_ci : NDArray[np.float64]
+        Lower bound, same length as ``emg_clean``.
+    upper_ci : NDArray[np.float64]
+        Upper bound, same length as ``emg_clean``.
     """
+    emg_clean = np.asarray(emg_clean, dtype=np.float64)
     emg_clean_abs = pd.Series(np.abs(emg_clean))
-    emg_arv = emg_clean_abs.rolling(window=window_length, min_periods=1, center=True).mean().values
-    emg_sem = pd.Series(emg_clean).rolling(window=window_length, min_periods=1, center=True).sem().values
+    emg_arv = (
+        emg_clean_abs.rolling(window=window_length, min_periods=1, center=True)
+        .mean()
+        .to_numpy(dtype=np.float64)
+    )
+    emg_sem = (
+        pd.Series(emg_clean)
+        .rolling(window=window_length, min_periods=1, center=True)
+        .sem()
+        .to_numpy(dtype=np.float64)
+    )
 
     # Calculate the confidence interval
     confidence_level = 1 - alpha
     df = window_length - 1
-    ci = stats.t.interval(confidence_level, df, emg_arv, emg_sem)
-
-    lower_ci = ci[0]
-    upper_ci = ci[1]
+    lower_ci, upper_ci = stats.t.interval(
+        confidence_level, df, emg_arv, emg_sem
+    )
+    lower_ci = np.asarray(lower_ci, dtype=np.float64)
+    upper_ci = np.asarray(upper_ci, dtype=np.float64)
 
     return lower_ci, upper_ci

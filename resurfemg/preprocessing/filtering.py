@@ -1,33 +1,55 @@
-"""This file contains functions to filter EMG arrays.
+"""Filter EMG signals.
 
-Copyright 2022 Netherlands eScience Center and University of Twente
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
+
+Zero-phase Butterworth band-, low- and high-pass filters and a notch
+filter, plus a helper to quantify the power removed by processing.
 """
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from scipy import signal
 
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike, NDArray
+
 
 def emg_bandpass_butter(
-    emg_raw: np.ndarray | tuple[np.ndarray, np.ndarray],
+    emg_raw: ArrayLike,
     high_pass: float,
     low_pass: float,
     fs_emg: int,
     order: int = 3,
-) -> np.ndarray:
-    """Bandpass filter for EMG signal.
+) -> NDArray[np.float64]:
+    """Band-pass filter an EMG signal with a zero-phase Butterworth filter.
 
-    Args:
-        emg_raw (numpy.ndarray): The raw EMG signal.
-        high_pass (float): High pass cut-off frequency.
-        low_pass (float): Low pass cut-off frequency.
-        fs_emg (int): Sampling frequency.
-        order (int): The filter order.
+    The filter is applied forward and backward
+    (:func:`scipy.signal.sosfiltfilt`), so it adds no phase shift,
+    doubles the roll-off, and attenuates by about -6 dB at each cut-off
+    instead of -3 dB. Filtering is along the last axis, so a
+    ``(n_channels, n_samples)`` array is filtered per channel.
 
-    Returns:
-        numpy.ndarray: The bandpass filtered EMG data.
+    Parameters
+    ----------
+    emg_raw : ArrayLike
+        EMG signal, 1-D or ``(n_channels, n_samples)``.
+    high_pass : float
+        Lower cut-off frequency in Hz; frequencies below it are removed.
+    low_pass : float
+        Upper cut-off frequency in Hz; frequencies above it are removed.
+    fs_emg : int
+        Sampling rate in Hz.
+    order : int, optional
+        Order of the Butterworth filter design. Default is 3.
+
+    Returns
+    -------
+    NDArray[np.float64]
+        Filtered signal, same shape as ``emg_raw``.
     """
     sos = signal.butter(
         order,
@@ -41,21 +63,33 @@ def emg_bandpass_butter(
 
 
 def emg_lowpass_butter(
-    emg_raw: np.ndarray | tuple[np.ndarray, np.ndarray],
+    emg_raw: np.ndarray,
     low_pass: float,
     fs_emg: int,
     order: int = 3,
 ) -> np.ndarray:
-    """Lowpass filter for EMG signal.
+    """Low-pass filter an EMG signal with a zero-phase Butterworth filter.
 
-    Args:
-        emg_raw (numpy.ndarray): The raw EMG signal.
-        low_pass (float): Low pass cut-off frequency.
-        fs_emg (int): Sampling frequency.
-        order (int): The filter order.
+    The filter is applied forward and backward
+    (:func:`scipy.signal.sosfiltfilt`), so it adds no phase shift,
+    doubles the roll-off, and attenuates by about -6 dB at the cut-off
+    instead of -3 dB. Filtering is along the last axis.
 
-    Returns:
-        numpy.ndarray: The lowpass filtered EMG data.
+    Parameters
+    ----------
+    emg_raw : ArrayLike
+        EMG signal, 1-D or ``(n_channels, n_samples)``.
+    low_pass : float
+        Cut-off frequency in Hz; frequencies above it are removed.
+    fs_emg : int
+        Sampling rate in Hz.
+    order : int, optional
+        Order of the Butterworth filter design. Default is 3.
+
+    Returns
+    -------
+    NDArray[np.float64]
+        Filtered signal, same shape as ``emg_raw``.
     """
     sos = signal.butter(
         order,
@@ -68,21 +102,33 @@ def emg_lowpass_butter(
 
 
 def emg_highpass_butter(
-    emg_raw: np.ndarray | tuple[np.ndarray, np.ndarray],
+    emg_raw: np.ndarray,
     high_pass: float,
     fs_emg: int,
     order: int = 3,
 ) -> np.ndarray:
-    """Highpass filter for EMG signal.
+    """High-pass filter an EMG signal with a zero-phase Butterworth filter.
 
-    Args:
-        emg_raw (numpy.ndarray): The raw EMG signal.
-        high_pass (float): High pass cut-off frequency.
-        fs_emg (int): Sampling frequency.
-        order (int): The filter order.
+    The filter is applied forward and backward
+    (:func:`scipy.signal.sosfiltfilt`), so it adds no phase shift,
+    doubles the roll-off, and attenuates by about -6 dB at the cut-off
+    instead of -3 dB. Filtering is along the last axis.
 
-    Returns:
-        numpy.ndarray: The highpass filtered EMG data.
+    Parameters
+    ----------
+    emg_raw : ArrayLike
+        EMG signal, 1-D or ``(n_channels, n_samples)``.
+    high_pass : float
+        Cut-off frequency in Hz; frequencies below it are removed.
+    fs_emg : int
+        Sampling rate in Hz.
+    order : int, optional
+        Order of the Butterworth filter design. Default is 3.
+
+    Returns
+    -------
+    NDArray[np.float64]
+        Filtered signal, same shape as ``emg_raw``.
     """
     sos = signal.butter(
         order,
@@ -95,22 +141,31 @@ def emg_highpass_butter(
 
 
 def notch_filter(
-    emg_raw: np.ndarray | tuple[np.ndarray, np.ndarray],
-    f_notch: float,
-    fs_emg: int,
-    q: float,
+    emg_raw: np.ndarray, f_notch: float, fs_emg: int, q: float
 ) -> np.ndarray:
-    """Filter to take out a specific frequency band.
+    """Remove a narrow frequency band with a zero-phase notch filter.
 
-    Args:
-        emg_raw (numpy.ndarray): The raw EMG signal.
-        f_notch (float): The frequency to remove from the signal.
-        fs_emg (int): Sampling frequency.
-        q (float): Quality factor of notch filter, Q = f_notch/band_width of
-            band-stop, see scipy.signal.iirnotch.
+    Designs a second-order IIR notch with :func:`scipy.signal.iirnotch`
+    and applies it forward and backward (:func:`scipy.signal.filtfilt`),
+    so it adds no phase shift. Filtering is along the last axis.
 
-    Returns:
-        numpy.ndarray: The notch filtered EMG data.
+    Parameters
+    ----------
+    emg_raw : ArrayLike
+        EMG signal, 1-D or ``(n_channels, n_samples)``.
+    f_notch : float
+        Centre frequency to remove, in Hz, e.g. 50 for mains
+        interference.
+    fs_emg : int
+        Sampling rate in Hz.
+    q : float
+        Quality factor, ``f_notch / bandwidth`` of the -3 dB stop band.
+        Higher values give a narrower notch.
+
+    Returns
+    -------
+    NDArray[np.float64]
+        Filtered signal, same shape as ``emg_raw``.
     """
     b_notch, a_notch = signal.iirnotch(f_notch, q, fs_emg)
 
@@ -118,30 +173,51 @@ def notch_filter(
 
 
 def compute_power_loss(
-    signal_original: np.ndarray | tuple[np.ndarray, np.ndarray],
+    signal_original: np.ndarray,
     fs_original: int,
-    signal_processed: np.ndarray | tuple[np.ndarray, np.ndarray],
+    signal_processed: np.ndarray,
     fs_processed: int,
     n_segment: int | None = None,
     percent_overlap: float = 25,
 ) -> float:
-    """Compute the percentage of power loss after the processing.
+    """Compute the percentage of signal power removed by processing.
 
-    Args:
-        signal_original (numpy.ndarray): Original signal.
-        fs_original (int): Sampling frequency of original signal.
-        signal_processed (numpy.ndarray): Processed signal.
-        fs_processed (int): Sampling frequency of processed signal.
-        n_segment (int, optional): Pwelch window width.
-        percent_overlap (float): Pwelch window overlap percentage.
+    Estimates the power spectral density of both signals with Welch's
+    method and compares their total power:
+    ``100 * (1 - P_processed / P_original)``. A positive value means
+    power was lost.
 
-    Returns:
-        float: Percentage of power loss.
+    Parameters
+    ----------
+    signal_original : ArrayLike
+        Signal before processing.
+    fs_original : int
+        Sampling rate of ``signal_original`` in Hz.
+    signal_processed : ArrayLike
+        Signal after processing.
+    fs_processed : int
+        Sampling rate of ``signal_processed`` in Hz.
+    n_segment : int | None, optional
+        Welch segment length in samples. Default is None, which uses
+        ``fs_original // 2`` (0.5 s).
+    percent_overlap : float, optional
+        Overlap between Welch segments, in percent. Default is 25.
+
+    Returns
+    -------
+    float
+        Power loss in percent.
     """
     if n_segment is None:
         n_segment = fs_original // 2
 
+    # TODO: bug fix
+    # the overlap is computed from fs_original rather than n_segment
     noverlap = int(percent_overlap / 100 * fs_original)
+
+    # TODO: bug fix
+    # Signal.welch returns (freqs, psd), and the code sums the whole tuple,
+    # so the frequency axis dominates.
 
     # power spectrum density of the original and
     # processed signals using Welch method
@@ -157,5 +233,10 @@ def compute_power_loss(
         nperseg=n_segment,
         noverlap=noverlap,
     )
+    # TODO: bug fix
+    # with different sampling rates the two PSD sums aren't comparable,
+    # because the bin widths differ.
+    # TODO: bug fix
+    # the ratio is inverted, so a real power loss would come out negative.
     # compute the percentage of power loss
     return 100 * (1 - (np.sum(pxx_den_orig) / np.sum(pxx_den_processed)))

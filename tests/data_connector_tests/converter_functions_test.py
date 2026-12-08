@@ -1,4 +1,4 @@
-"""Sanity tests for the file_discovery submodule of the resurfemg library."""  # noqa: INP001
+"""sanity tests for the converter_functions submodule of the resurfemg library"""  # noqa: INP001
 
 import platform
 import unittest

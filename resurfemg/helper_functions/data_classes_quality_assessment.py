@@ -1,13 +1,17 @@
-"""This file contains the quality assessment methods for data classes.
+"""Run peak quality tests on TimeSeries and PeaksSet objects.
 
-Copyright 2022 Netherlands eScience Center and University of Twente
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
+
+Runs the criteria in :mod:`resurfemg.postprocessing.quality_assessment`
+on PeaksSets stored in TimeSeries objects, with "tolerant" and "strict"
+cut-off presets, and updates peak validity in the PeaksSet.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import pandas as pd
@@ -19,6 +23,10 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from resurfemg.data_connector.data_classes import TimeSeries
     from resurfemg.data_connector.peakset_class import PeaksSet
+
+CUTOFF_OPTIONS_TYPE = Literal["tolerant", "strict"]
+CUTOFF_DICT_TYPE = dict[str, float]
+PARAMETER_NAMES_TYPE = dict[str, str]
 
 
 def _resolve_emg_cutoff(cutoff: dict | str | None, fs: int, skip_tests: list) -> dict:
@@ -94,16 +102,100 @@ def _resolve_peaks(
     return timeseries.peaks[peak_set_name], skip_tests
 
 
-def initialize_emg_tests(
+def initialize_emg_tests(  # noqa: C901, PLR0912
     timeseries: TimeSeries,
     peak_set_name: str,
-    cutoff: dict | None = None,
-    skip_tests: list | None = None,
-    parameter_names: dict[str, str] | None = None,
-) -> tuple[list, dict, PeaksSet, dict, int, pd.DataFrame, pd.DataFrame]:
+    cutoff: CUTOFF_OPTIONS_TYPE | CUTOFF_DICT_TYPE | None = None,
+    skip_tests: list[str] | None = None,
+    parameter_names: PARAMETER_NAMES_TYPE | None = None,
+) -> tuple[
+    list[str],
+    CUTOFF_DICT_TYPE,
+    PeaksSet,
+    PARAMETER_NAMES_TYPE,
+    int,
+    pd.DataFrame,
+    pd.DataFrame,
+]:
     """Initialize local parameters.
 
-    See TimeSeries.test_emg_quality method in resurfemg.data_connector.data_classes for more information.
+    See :meth:`TimeSeries.test_emg_quality` method in
+    :mod:`resurfemg.data_connector.data_classes` for more information.
+
+    Cut-off presets:
+
+    =================================  ========  ======
+    Key                                tolerant  strict
+    =================================  ========  ======
+    ``interpeak_distance``             1.1       1.1
+    ``snr``                            1.4       1.75
+    ``aub`` (%)                        40        30
+    ``curve_fit`` (%)                  30        25
+    ``aub_window_s`` (samples)         5 * fs    5 * fs
+    ``bell_window_s`` (samples)        5 * fs    5 * fs
+    ``relative_aub_percentile``        75        75
+    ``relative_aub_factor``            4         2
+    ``relative_etp_upper_percentile``  95        95
+    ``relative_etp_upper_factor``      10        10
+    ``relative_etp_lower_percentile``  5         5
+    ``relative_etp_lower_factor``      0.1       0.1
+    =================================  ========  ======
+
+    A dict ``cutoff`` must contain the keys of every test that is not skipped:
+    ``interpeak_distance``, ``snr``, ``aub`` and ``aub_window_s``,
+    ``curve_fit`` and ``bell_window_s``, ``relative_aub_*``, and
+    ``relative_etp_*``.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries holding the EMG data and the PeaksSet to test.
+    peak_set_name : str
+        Key of the PeaksSet in ``timeseries.peaks``.
+    cutoff : dict | {"tolerant", "strict"} | None, optional
+        Cut-off values, see above. Default is None, the tolerant preset.
+    skip_tests : list[str] | None, optional
+        Names of tests to skip. Default is None, run all.
+    parameter_names : dict[str, str] | None, optional
+        Custom names for ``"ecg"``, ``"baseline"`` and ``"time_product"``,
+        see :func:`test_emg_quality`. Default is None.
+
+    Returns
+    -------
+    skip_tests : list[str]
+        Tests to skip.
+    cutoff : dict[str, float]
+        Cut-off values.
+    peak_set : PeaksSet
+        The PeaksSet to test.
+    parameter_names : dict[str, str]
+        Parameter names, with defaults filled in.
+    n_peaks : int
+        Number of peaks in the PeaksSet.
+    quality_values_df : pd.DataFrame
+        Empty table of test values, with a ``peak_idx`` column.
+    quality_outcomes_df : pd.DataFrame
+        Empty table of test outcomes, with a ``peak_idx`` column.
+
+    Raises
+    ------
+    KeyError
+        If the specified peak_set_name does not exist in the TimeSeries object,
+        or if required cutoff values are not provided in the cutoff dictionary.
+    ValueError
+        If the provided cutoff value is not a float.
+
+    Examples
+    --------
+    >>> (skip_tests, cutoff, peak_set, parameter_names, n_peaks,
+    ...  quality_values_df, quality_outcomes_df) = initialize_emg_tests(
+    ...     timeseries=timeseries,
+    ...     peak_set_name="breaths",
+    ...     cutoff={"interpeak_distance": 1.1, "curve_fit": 30,
+    ...             "bell_window_s": 10240},
+    ...     skip_tests=["snr", "aub", "relative_aub", "relative_etp"],
+    ...     parameter_names={"ecg": "ECG", "time_product": "ETP"},
+    ... )
     """
     peak_set, skip_tests = _resolve_peaks(timeseries, peak_set_name, skip_tests)
 
@@ -135,19 +227,53 @@ def test_interpeak_distance(
     peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
     n_peaks: int,
-    cutoff: dict,
-    parameter_names: dict,
+    cutoff: CUTOFF_DICT_TYPE,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> pd.DataFrame:
     """Test interpeak distance.
 
-    See TimeSeries.test_emg_quality method in resurfemg.data_connector.data_classes for more information.
+    See TimeSeries.test_emg_quality method in
+    resurfemg.data_connector.data_classes for more information.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries object containing the EMG data and associated PeaksSet
+        to test
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    n_peaks : int
+        Number of peaks in the native PeaksSet.
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+    parameter_names : dict
+        A dictionary specifying the names by which the default parameters are
+        referred to in the PeaksSet.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the interpeak distance.
+
+    Raises
+    ------
+    ValueError
+        If ECG peaks are not determined in the TimeSeries object, which are
+        required for interpeak distance evaluation.
+
     """
     if parameter_names["ecg"] not in timeseries.peaks:
         msg = (
-            "ECG peaks not determined, but required for interpeak distance evaluation."
+            "ECG peaks not determined, but required for interpeak"
+            " distance evaluation."
         )
         raise ValueError(msg)
-    ecg_peaks = timeseries.peaks[parameter_names["ecg"]].peak_df["peak_idx"].to_numpy()
+    ecg_peaks = (
+        timeseries.peaks[parameter_names["ecg"]].peak_df["peak_idx"].to_numpy()
+    )
     valid_interpeak = qa.interpeak_dist(
         ecg_peak_idxs=ecg_peaks,
         emg_peak_idxs=peak_set.peak_df["peak_idx"].to_numpy(),
@@ -164,12 +290,44 @@ def test_snr(
     peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
     quality_values_df: pd.DataFrame,
-    cutoff: dict,
-    parameter_names: dict,
+    cutoff: CUTOFF_DICT_TYPE,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> pd.DataFrame:
     """Test signal-to-noise ratio.
 
-    See TimeSeries.test_emg_quality method in resurfemg.data_connector.data_classes for more information.
+    See TimeSeries.test_emg_quality method in
+    resurfemg.data_connector.data_classes for more information.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries object containing the EMG data and associated PeaksSet
+        to test
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    quality_values_df : pd.DataFrame
+        DataFrame containing the values of the metrics used in the tests
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+    parameter_names : dict
+        A dictionary specifying the names by which the default parameters are
+        referred to in the PeaksSet.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the signal-to-noise ratio.
+
+    Raises
+    ------
+    ValueError
+        If the baseline is not determined in the TimeSeries object, which is
+        required for SNR evaluation.
+
+
     """
     if parameter_names["baseline"] not in timeseries.y_data:
         raise ValueError(
@@ -192,12 +350,47 @@ def test_aub(
     peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
     quality_values_df: pd.DataFrame,
-    cutoff: dict,
-    parameter_names: dict,
+    cutoff: CUTOFF_DICT_TYPE,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Test percentage area under the baseline.
 
-    See TimeSeries.test_emg_quality method in resurfemg.data_connector.data_classes for more information.
+    See TimeSeries.test_emg_quality method in
+    `resurfemg.data_connector.data_classes` for more information.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries object containing the EMG data and associated PeaksSet
+        to test
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    quality_values_df : pd.DataFrame
+        DataFrame containing the values of the metrics used in the tests
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+    parameter_names : dict
+        A dictionary specifying the names by which the default parameters are
+        referred to in the PeaksSet.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the area under the baseline.
+    quality_values_df : pd.DataFrame
+        The updated DataFrame containing the values of the metrics used in the
+        quality tests.
+
+    Raises
+    ------
+    ValueError
+        - If the baseline is not determined in the TimeSeries object
+        - If the start_idxs are not determined in the PeaksSet
+        - If the end_idxs are not determined in the PeaksSet
+
     """
     if parameter_names["baseline"] not in timeseries.y_data:
         msg = "Baseline not determined, but required for area under the baseline (AUB) evaluaton."
@@ -232,12 +425,49 @@ def test_curve_fits(
     peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
     quality_values_df: pd.DataFrame,
-    cutoff: dict,
-    parameter_names: dict,
+    cutoff: CUTOFF_DICT_TYPE,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> tuple[pd.DataFrame, pd.DataFrame, PeaksSet]:
     """Test curve fit.
 
-    See TimeSeries.test_emg_quality method in resurfemg.data_connector.data_classes for more information.
+    See TimeSeries.test_emg_quality method in
+    resurfemg.data_connector.data_classes for more information.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries object containing the EMG data and associated PeaksSet
+        to test
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    quality_values_df : pd.DataFrame
+        DataFrame containing the values of the metrics used in the tests
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+    parameter_names : dict
+        A dictionary specifying the names by which the default parameters are
+        referred to in the PeaksSet.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the curve fit.
+    quality_values_df : pd.DataFrame
+        The updated DataFrame containing the values of the metrics used in the
+        quality tests.
+    peak_set : PeaksSet
+        The updated PeaksSet object
+
+    Raises
+    ------
+    ValueError
+        - If the baseline is not determined in the TimeSeries object
+        - If the start_idxs or end_idxs are not determined in the PeaksSet
+        - If the time products are not determined in the PeaksSet
+
     """
     if timeseries.baseline is None:
         msg = "Baseline not determined, but required for area under the baseline (AUB) evaluaton."
@@ -273,15 +503,42 @@ def test_curve_fits(
 
 
 def test_relative_aub(
-    peak_set: PeaksSet, quality_outcomes_df: pd.DataFrame, cutoff: dict
+    peak_set: PeaksSet,
+    quality_outcomes_df: pd.DataFrame,
+    cutoff: CUTOFF_DICT_TYPE,
 ) -> pd.DataFrame:
     """Test the relative area under the baseline.
 
-    See TimeSeries.test_emg_quality method in resurfemg.data_connector.data_classes
+    See `TimeSeries.test_emg_quality method` in
+    `resurfemg.data_connector.data_classes`
     for more information.
+
+    Parameters
+    ----------
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the relative area under the baseline.
+
+    Raises
+    ------
+    ValueError
+        If the PeaksSet has no AUB column.
+
     """
     if "AUB" not in peak_set.peak_df.columns:
-        msg = "AUB not determined, but required for relative area under the baseline (AUB) evaluaton."
+        msg = (
+            "AUB not determined, but required for relative area "
+            "under the baseline (AUB) evaluaton."
+        )
         raise ValueError(msg)
     valid_relative_aubs = qa.detect_local_high_aub(
         aubs=peak_set.peak_df["AUB"].to_numpy(),
@@ -295,19 +552,45 @@ def test_relative_aub(
 def test_relative_etp(
     peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
-    cutoff: dict,
-    parameter_names: dict,
+    cutoff: CUTOFF_DICT_TYPE,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> pd.DataFrame:
     """Evaluate extremely low and high timeproducts.
 
-    See TimeSeries.test_emg_quality method in resurfemg.data_connector.data_classes
-    for more information.
+    See `TimeSeries.test_emg_quality` method in
+    `resurfemg.data_connector.data_classes` for more information.
+
+    Parameters
+    ----------
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+    parameter_names : dict
+        A dictionary specifying the names by which the default parameters are
+        referred to in the PeaksSet.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the relative time products.
+
+    Raises
+    ------
+    ValueError
+        If the time products are not determined in the PeaksSet
+
     """
     if parameter_names["time_product"] not in peak_set.peak_df.columns:
         msg = "ETPs not determined, but required for curve fit evaluaton."
         raise ValueError(msg)
     valid_etps = qa.detect_extreme_time_products(
-        time_products=peak_set.peak_df[parameter_names["time_product"]].to_numpy(),
+        time_products=peak_set.peak_df[
+            parameter_names["time_product"]
+        ].to_numpy(),
         upper_percentile=cutoff["relative_etp_upper_percentile"],
         upper_factor=cutoff["relative_etp_upper_factor"],
         lower_percentile=cutoff["relative_etp_lower_percentile"],
@@ -320,13 +603,59 @@ def test_relative_etp(
 def initialize_pocc_tests(
     timeseries: TimeSeries,
     peak_set_name: str,
-    cutoff: dict | None,
-    skip_tests: list | None,
-    parameter_names: dict | None,
-) -> tuple[list, dict, PeaksSet, dict, int, pd.DataFrame, pd.DataFrame]:
-    """Initialize local parameters.
+    cutoff: CUTOFF_DICT_TYPE | CUTOFF_OPTIONS_TYPE | None,
+    skip_tests: list[str] | None,
+    parameter_names: PARAMETER_NAMES_TYPE | None,
+) -> tuple[
+    list[str],
+    CUTOFF_DICT_TYPE,
+    PeaksSet,
+    PARAMETER_NAMES_TYPE,
+    int,
+    pd.DataFrame,
+    pd.DataFrame,
+]:
+    """Validate the inputs of :func:`test_pocc_quality` and fill defaults.
 
-    See TimeSeries.test_pocc_quality method in resurfemg.data_connector.data_classes for more information.
+    A dict ``cutoff`` must contain ``consecutive_poccs`` unless that
+    test is skipped, and ``dP_up_10``, ``dP_up_90`` and
+    ``dP_up_90_norm`` unless ``pocc_upslope`` is skipped.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries holding the ventilator data and the Pocc PeaksSet.
+    peak_set_name : str
+        Key of the Pocc PeaksSet in ``timeseries.peaks``.
+    cutoff : dict | {"tolerant", "strict"} | None
+        Cut-off values, see above. None uses the presets.
+    skip_tests : list[str] | None
+        Names of tests to skip. None runs all.
+    parameter_names : dict[str, str] | None
+        Custom names, see :func:`test_pocc_quality`. None uses the defaults.
+
+    Returns
+    -------
+    skip_tests : list[str]
+        Tests to skip.
+    cutoff : dict[str, float]
+        Cut-off values.
+    peak_set : PeaksSet
+        The PeaksSet to test.
+    parameter_names : dict[str, str]
+        Parameter names, with defaults filled in.
+    n_peaks : int
+        Number of peaks in the PeaksSet.
+    quality_values_df : pd.DataFrame
+        Empty table of test values, with a ``peak_idx`` column.
+    quality_outcomes_df : pd.DataFrame
+        Empty table of test outcomes, with a ``peak_idx`` column.
+
+    Raises
+    ------
+    KeyError
+        If ``peak_set_name`` is not in ``timeseries.peaks``, or a
+        required cut-off value is missing.
     """
     peak_set, skip_tests = _resolve_peaks(timeseries, peak_set_name, skip_tests)
 
@@ -377,14 +706,42 @@ def test_consecutive_poccs(
     timeseries: TimeSeries,
     peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
-    parameter_names: dict,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> pd.DataFrame:
     """Test for consecutive Pocc manoeuvres.
 
-    See TimeSeries.test_pocc_quality method in resurfemg.data_connector.data_classes for more information.
+    See `TimeSeries.test_pocc_quality` method in
+    `resurfemg.data_connector.data_classes` for more information.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries object containing the ventilator data
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    parameter_names : dict
+        A dictionary specifying the names by which the default parameters are
+        referred to in the PeaksSet.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the consecutive Pocc manoeuvres.
+
+    Raises
+    ------
+    ValueError
+        If the ventilator breaths are not determined in the TimeSeries object,
+        which are required for consecutive Pocc evaluation.
     """
     if parameter_names["ventilator_breaths"] not in timeseries.peaks:
-        msg = "Ventilator breaths not determined, but required for consecutive Pocc evaluation."
+        msg = (
+            "Ventilator breaths not determined, but required for "
+            "consecutive Pocc evaluation."
+        )
         raise ValueError(msg)
     vent_breaths = parameter_names["ventilator_breaths"]
     ventilator_breath_idxs = (
@@ -403,12 +760,44 @@ def test_pocc_upslope(
     peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
     quality_values_df: pd.DataFrame,
-    cutoff: dict,
-    parameter_names: dict,
+    cutoff: CUTOFF_DICT_TYPE,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Test for sudden Pocc release.
 
-    See TimeSeries.test_pocc_quality method in resurfemg.data_connector.data_classes for more information.
+    See `TimeSeries.test_pocc_quality` method in
+    `resurfemg.data_connector.data_classes` for more information.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries object containing the ventilator data
+    peak_set : PeaksSet
+        The PeaksSet to test
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    quality_values_df : pd.DataFrame
+        DataFrame containing the values of the metrics used in the tests
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+    parameter_names : dict
+        A dictionary specifying the names by which the default parameters are
+        referred to in the PeaksSet.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the upslope of the Pocc manoeuvres.
+    quality_values_df : pd.DataFrame
+        The DataFrame containing the values of the metrics used in the
+        quality tests, updated with the Pocc upslope values.
+
+    Raises
+    ------
+    ValueError
+        If the end_idxs or time products are not determined in the PeaksSet.
+
     """
     if "end_idx" not in peak_set.peak_df.columns:
         msg = "Pocc end_idx not determined, but required for Pocc upslope evaluaton."
@@ -454,18 +843,74 @@ def _resolve_linked_peaks_cutoffs(
     return {}
 
 
-def initialize_linked_peaks_tests(
+def initialize_linked_peaks_tests(  # noqa: PLR0912
     timeseries: TimeSeries,
     peak_set_name: str,
     linked_timeseries: TimeSeries,
     linked_peak_set_name: str,
-    cutoff: dict | str | None,
-    skip_tests: list | None,
-    parameter_names: dict | None,
-) -> tuple[list, dict, PeaksSet, PeaksSet, dict, int, pd.DataFrame, pd.DataFrame]:
-    """Initialize local parameter.
+    cutoff: CUTOFF_DICT_TYPE | CUTOFF_OPTIONS_TYPE | None,
+    skip_tests: list[str] | None,
+    parameter_names: PARAMETER_NAMES_TYPE | None,
+) -> tuple[
+    list[str],
+    CUTOFF_DICT_TYPE,
+    PeaksSet,
+    PeaksSet,
+    PARAMETER_NAMES_TYPE,
+    int,
+    pd.DataFrame,
+    pd.DataFrame,
+]:
+    """Validate the inputs of :func:`test_linked_peak_sets`.
 
-    See TimeSeries.test_linked_peak_sets method in resurfemg.data_connector.data_classes for more information.
+    Cut-off presets: ``fraction_emg_breaths`` 0.1 (tolerant) or 0.5
+    (strict); ``delta_min`` -0.5 s and ``delta_max`` 2.0 s for both. A
+    dict ``cutoff`` must contain ``fraction_emg_breaths`` unless that
+    test is skipped, and ``delta_min`` and ``delta_max`` unless
+    ``event_timing`` is skipped.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries holding the native PeaksSet.
+    peak_set_name : str
+        Key of the native PeaksSet in ``timeseries.peaks``.
+    linked_timeseries : TimeSeries
+        TimeSeries holding the linked PeaksSet.
+    linked_peak_set_name : str
+        Key of the linked PeaksSet in ``linked_timeseries.peaks``.
+    cutoff : dict | {"tolerant", "strict"} | None
+        Cut-off values, see above. None uses the tolerant preset.
+    skip_tests : list[str] | None
+        Names of tests to skip. None runs all.
+    parameter_names : dict[str, str] | None
+        Custom names, see :func:`test_linked_peak_sets`. None uses the
+        defaults.
+
+    Returns
+    -------
+    skip_tests : list[str]
+        Tests to skip.
+    cutoff : dict[str, float]
+        Cut-off values.
+    peak_set : PeaksSet
+        The native PeaksSet.
+    linked_peak_set : PeaksSet
+        The linked PeaksSet.
+    parameter_names : dict[str, str]
+        Parameter names, with defaults filled in.
+    n_peaks : int
+        Number of peaks in the native PeaksSet.
+    quality_values_df : pd.DataFrame
+        Empty table of test values, with a ``peak_idx`` column.
+    quality_outcomes_df : pd.DataFrame
+        Empty table of test outcomes, with a ``peak_idx`` column.
+
+    Raises
+    ------
+    KeyError
+        If a PeaksSet name is not found, or a required cut-off value is
+        missing.
     """
     peak_set, skip_tests = _resolve_peaks(timeseries, peak_set_name, skip_tests)
     linked_peak_set, skip_tests = _resolve_peaks(
@@ -510,12 +955,39 @@ def test_fraction_detected_breaths(
     quality_outcomes_df: pd.DataFrame,
     quality_values_df: pd.DataFrame,
     n_peaks: int,
-    cutoff: dict,
-    parameter_names: dict,
+    cutoff: CUTOFF_DICT_TYPE,
+    parameter_names: PARAMETER_NAMES_TYPE,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Test detected peak fraction.
 
-    See TimeSeries.test_linked_peak_sets method in resurfemg.data_connector.data_classes for more information.
+    See TimeSeries.test_linked_peak_sets method in
+    `resurfemg.data_connector.data_classes` for more information.
+
+    Parameters
+    ----------
+    native_peak_set : PeaksSet
+        PeaksSet object for the native peaks.
+    linked_time_series : TimeSeries
+        TimeSeries object for the linked time series.
+    quality_outcomes_df : pd.DataFrame
+        DataFrame to store quality outcomes.
+    quality_values_df : pd.DataFrame
+        DataFrame to store quality values.
+    n_peaks : int
+        Number of peaks in the native PeaksSet.
+    cutoff : CUTOFF_DICT_TYPE
+        Cut-off criteria for passing the tests.
+    parameter_names : dict[str, str]
+        Parameter names; ``"rr"`` is the key of the respiratory rate
+        in ``linked_time_series.param``.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        Outcomes, with a ``detected_fraction`` column added.
+    quality_values_df : pd.DataFrame
+        Values, with a ``detected_fraction`` column added.
+
     """
     native_peak_idxs = native_peak_set.peak_df["peak_idx"].to_numpy()
 
@@ -539,11 +1011,42 @@ def test_event_timing(
     linked_peak_set: PeaksSet,
     quality_outcomes_df: pd.DataFrame,
     quality_values_df: pd.DataFrame,
-    cutoff: dict,
+    cutoff: CUTOFF_DICT_TYPE,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Test event timing relative to other peak_set.
 
-    See TimeSeries.test_linked_peak_sets method in resurfemg.data_connector.data_classes for more information.
+    See TimeSeries.test_linked_peak_sets method in
+    resurfemg.data_connector.data_classes for more information.
+
+    Peaks are paired by position; both PeaksSets must have the same
+    number of peaks.
+
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries object containing the original data
+    native_peak_set : PeaksSet
+        The original PeaksSet against which the linked PeaksSet is compared
+    linked_timeseries : TimeSeries
+        TimeSeries object containing the linked data
+    linked_peak_set : PeaksSet
+        The linked PeaksSet to be compared against the native PeaksSet
+    quality_outcomes_df : pd.DataFrame
+        DataFrame containing the outcomes of the quality tests
+    quality_values_df : pd.DataFrame
+        DataFrame containing the values of the metrics used in the tests
+    cutoff : dict
+        Cut-off criteria for passing the tests.
+
+    Returns
+    -------
+    quality_outcomes_df : pd.DataFrame
+        The updated DataFrame containing the outcomes of the quality tests
+        after evaluating the event timing.
+    quality_values_df : pd.DataFrame
+        The updated DataFrame containing the values of the metrics used in the
+        quality tests after evaluating the event timing.
+
     """
     native_peak_idxs = native_peak_set.peak_df["peak_idx"].to_numpy()
     linked_peak_idxs = linked_peak_set.peak_df["peak_idx"].to_numpy()
@@ -565,31 +1068,58 @@ def test_event_timing(
 def test_emg_quality(
     timeseries: TimeSeries,
     peak_set_name: str,
-    cutoff: dict | None = None,  # noqa: PT028
-    skip_tests: list[str] | None = None,  # noqa: PT028
-    parameter_names: dict[str, str] | None = None,  # noqa: PT028
-    verbose: bool = True,  # noqa: PT028
+    cutoff: CUTOFF_DICT_TYPE | CUTOFF_OPTIONS_TYPE | None = None,
+    skip_tests: list[str] | None = None,
+    parameter_names: PARAMETER_NAMES_TYPE | None = None,
+    verbose: bool = True,
 ) -> None:
-    """Test EMG PeaksSet according to quality criteria in Warnaar et al. (2024).
+    """Test the quality of detected EMG peaks.
 
-    interpeak_distance, snr, aub, curve_fit, and extended with
-    relative area under the baseline (relative_aub) and relative ETP
-    (relative_ETP). Peak validity is updated in the PeaksSet object.
-    See postprocessing.quality_assessment submodule for details.
+    Runs the quality tests of Warnaar et al. (2024) on a PeaksSet in
+    ``timeseries.peaks``, plus two relative tests, and updates peak
+    validity in the PeaksSet. Tests, by the name used in
+    ``skip_tests``:
 
-    Args:
-        timeseries (TimeSeries): TimeSeries object with the EMG signal.
-        peak_set_name (str): PeaksSet name in timeseries.peaks dict.
-        cutoff (dict, optional): Cut-off criteria for passing the tests.
-            "tolerant" and "strict" can also be provided to use the values
-            from Warnaar et al.
-        skip_tests (list[str], optional): List of tests to skip.
-        parameter_names (dict, optional): Optionally refer to custom parameter
-            names for default PeaksSet (ecg).
-        verbose (bool): Output the test values, and pass/fail to console.
+    - ``interpeak_dist``: EMG peaks are further apart than ECG peaks.
+      Needs ECG peaks in ``timeseries.peaks``.
+    - ``snr``: peak-to-baseline ratio above the cut-off. Needs a
+      baseline.
+    - ``aub``: percentage area under the baseline at most the cut-off.
+      Needs a baseline and peak start and end indices.
+    - ``curve_fit``: bell-curve error at most the cut-off. Needs a
+      baseline, start and end indices, and time products.
+    - ``relative_aub``: no unusually high area under the baseline.
+      Needs an ``AUB`` column in the PeaksSet.
+    - ``relative_etp``: no extremely high or low time products. Needs
+      time products.
 
-    Returns:
-        None
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries holding the EMG data and the PeaksSet to test.
+    peak_set_name : str
+        Key of the PeaksSet in ``timeseries.peaks``.
+    cutoff : dict | {"tolerant", "strict"} | None, optional
+        Cut-off values. A string selects a preset; a dict must contain
+        the keys listed in :func:`initialize_emg_tests`. Default is
+        None, the tolerant preset.
+    skip_tests : list[str] | None, optional
+        Names of tests to skip, see above. Default is None, run all.
+    parameter_names : dict[str, str] | None, optional
+        Custom names for the required data: ``"ecg"`` (key of the ECG
+        PeaksSet in ``timeseries.peaks``), ``"baseline"`` (key of the
+        baseline in ``timeseries``) and ``"time_product"`` (column in
+        the PeaksSet). Default is None, which uses these names as-is.
+    verbose : bool, optional
+        If True, print the test values and outcomes. Default is True.
+
+    Raises
+    ------
+    KeyError
+        If ``peak_set_name`` is not in ``timeseries.peaks``, or a
+        cut-off value is missing.
+    ValueError
+        If data needed by a test that is not skipped is missing.
     """
     output = initialize_emg_tests(
         timeseries, peak_set_name, cutoff, skip_tests, parameter_names
@@ -657,29 +1187,50 @@ def test_emg_quality(
 def test_pocc_quality(
     timeseries: TimeSeries,
     peak_set_name: str,
-    cutoff: dict | None = None,  # noqa: PT028
-    skip_tests: list[str] | None = None,  # noqa: PT028
-    parameter_names: dict[str, str] | None = None,  # noqa: PT028
-    verbose: bool = True,  # noqa: PT028
+    cutoff: CUTOFF_DICT_TYPE | CUTOFF_OPTIONS_TYPE | None = None,
+    skip_tests: list[str] | None = None,
+    parameter_names: PARAMETER_NAMES_TYPE | None = None,
+    verbose: bool = True,
 ) -> None:
-    """Test Ventilator PeaksSet according to quality criteria in Warnaar et al. (2024).
+    """Test the quality of detected occlusion manoeuvres (Poccs).
 
-    consecutive_poccs, and pocc_upslope. Peak validity is updated
-    in the PeaksSet object.
+    Runs the Pocc quality tests of Warnaar et al. (2024) on a PeaksSet
+    of Poccs in a ventilator TimeSeries, and updates peak validity in
+    the PeaksSet. Tests, by the name used in ``skip_tests``:
 
-    Args:
-        timeseries (TimeSeries): TimeSeries object with the ventilator signal.
-        peak_set_name (str): PeaksSet name in timeseries.peaks dict.
-        cutoff (dict, optional): Cut-off criteria for passing the tests.
-            "tolerant" and "strict" can also be provided to use the values
-            from Warnaar et al.
-        skip_tests (list[str], optional): List of tests to skip.
-        parameter_names (dict, optional): Refer to custom parameter names for
-            default PeaksSet and parameters (ventilator_breaths, time_product, AUB).
-        verbose (bool): Output the test values, and pass/fail to console.
+    - ``consecutive_poccs``: at least one supported breath since the
+      previous Pocc. Needs a PeaksSet of ventilator breaths in
+      ``timeseries.peaks``.
+    - ``pocc_upslope``: no drops or sudden release in the pressure
+      upslope. Needs Pocc end indices and time products, and the
+      airway pressure in ``timeseries["raw"]``.
 
-    Returns:
-        None
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries holding the ventilator data and the Pocc PeaksSet.
+    peak_set_name : str
+        Key of the Pocc PeaksSet in ``timeseries.peaks``.
+    cutoff : dict | {"tolerant", "strict"} | None, optional
+        Cut-off values, see :func:`initialize_pocc_tests`. Default is
+        None, the tolerant preset.
+    skip_tests : list[str] | None, optional
+        Names of tests to skip, see above. Default is None, run all.
+    parameter_names : dict[str, str] | None, optional
+        Custom names for ``"ventilator_breaths"`` (key of the breath
+        PeaksSet in ``timeseries.peaks``) and ``"time_product"``
+        (column in the Pocc PeaksSet). Default is None, which uses
+        these names as-is.
+    verbose : bool, optional
+        If True, print the test values and outcomes. Default is True.
+
+    Raises
+    ------
+    KeyError
+        If ``peak_set_name`` is not in ``timeseries.peaks``, or a
+        cut-off value is missing.
+    ValueError
+        If data needed by a test that is not skipped is missing.
     """
     output = initialize_pocc_tests(
         timeseries, peak_set_name, cutoff, skip_tests, parameter_names
@@ -721,31 +1272,51 @@ def test_linked_peak_sets(
     peak_set_name: str,
     linked_timeseries: TimeSeries,
     linked_peak_set_name: str,
-    parameter_names: dict[str, str] | None = None,  # noqa: PT028
-    cutoff: dict | None = None,  # noqa: PT028
-    skip_tests: list[str] | None = None,  # noqa: PT028
-    verbose: bool = True,  # noqa: PT028
+    parameter_names: PARAMETER_NAMES_TYPE | None = None,
+    cutoff: CUTOFF_DICT_TYPE | CUTOFF_OPTIONS_TYPE | None = None,
+    skip_tests: list[str] | None = None,
+    verbose: bool = True,
 ) -> None:
-    """Test the number of detected linked breaths.
+    """Test a PeaksSet against a linked PeaksSet in another TimeSeries.
 
-    Test number of detected breaths in the native PeaksSet compared to
-    number (fraction_emg_breaths) of and timing peaks (event_timing) in the
-    linked PeaksSet. Peak validity is updated in the PeaksSet object.
+    Updates peak validity in the native PeaksSet. Tests, by the name
+    used in ``skip_tests``:
 
-    Args:
-        timeseries (TimeSeries): Native TimeSeries object.
-        peak_set_name (str): PeaksSet name in timeseries.peaks dict.
-        linked_timeseries (TimeSeries): TimeSeries object with linked signal.
-        linked_peak_set_name (str): PeaksSet name in linked_timeseries.peaks.
-        parameter_names (dict, optional): Optionally refer to custom parameter
-            names for default PeaksSet and parameter names ("rr").
-        cutoff (dict, optional): Cut-off criteria for passing the tests.
-            "tolerant" and "strict" can also be provided to use pre-defined values.
-        skip_tests (list[str], optional): List of tests to skip.
-        verbose (bool): Output the test values, and pass/fail to console.
+    - ``fraction_emg_breaths``: the number of native peaks is at least
+      a fraction of the breaths expected from the respiratory rate in
+      ``linked_timeseries.param``.
+    - ``event_timing``: each linked peak follows the native peak at the
+      same position by between ``delta_min`` and ``delta_max``
+      seconds. Peaks are paired by position, so both PeaksSets must
+      have the same number of peaks, in matching order.
 
-    Returns:
-        None
+    Parameters
+    ----------
+    timeseries : TimeSeries
+        TimeSeries holding the native PeaksSet.
+    peak_set_name : str
+        Key of the native PeaksSet in ``timeseries.peaks``.
+    linked_timeseries : TimeSeries
+        TimeSeries holding the linked PeaksSet.
+    linked_peak_set_name : str
+        Key of the linked PeaksSet in ``linked_timeseries.peaks``.
+    parameter_names : dict[str, str] | None, optional
+        Custom name for ``"rr"``, the key of the respiratory rate
+        (breaths per minute) in ``linked_timeseries.param``. Default is
+        None, which uses ``"rr"``.
+    cutoff : dict | {"tolerant", "strict"} | None, optional
+        Cut-off values, see :func:`initialize_linked_peaks_tests`.
+        Default is None, the tolerant preset.
+    skip_tests : list[str] | None, optional
+        Names of tests to skip, see above. Default is None, run all.
+    verbose : bool, optional
+        If True, print the test values and outcomes. Default is True.
+
+    Raises
+    ------
+    KeyError
+        If a PeaksSet name is not found, a cut-off value is missing, or
+        the respiratory rate is not in ``linked_timeseries.param``.
     """
     output = initialize_linked_peaks_tests(
         timeseries,

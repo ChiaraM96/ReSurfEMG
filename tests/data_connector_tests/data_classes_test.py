@@ -6,7 +6,10 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from resurfemg.data_connector.data_classes import EmgDataGroup, VentilatorDataGroup
+from resurfemg.data_connector.data_classes import (
+    EmgDataGroup,
+    VentilatorDataGroup,
+)
 from resurfemg.data_connector.tmsisdk_lite import Poly5Reader
 from resurfemg.postprocessing import features as feat
 
@@ -38,7 +41,10 @@ class TestTimeSeriesGroup(unittest.TestCase):
 
     def test_find_occluded_breaths(self):
         """Test the find_occluded_breaths method of the VentilatorDataGroup class."""
-        np.testing.assert_array_equal(self.p_vent.peaks["Pocc"].peak_df["peak_idx"], [37465, 39101, 40465])
+        np.testing.assert_array_equal(
+            self.p_vent.peaks["Pocc"].peak_df["peak_idx"],
+            [37465, 39101, 40465],
+        )
 
     # Find supported breath pressures
     v_vent = vent_timeseries[vent_timeseries.v_vent_idx]
@@ -57,20 +63,20 @@ class TestTimeSeriesGroup(unittest.TestCase):
     )
     def test_find_ventilator_peaks_spec(self):
         peak_df = self.p_vent.peaks["ventilator_breaths"].peak_df
-        self.assertEqual(
-            len(peak_df["peak_idx"]),
-            151
-        )
+        self.assertEqual(len(peak_df["peak_idx"]), 151)
     def test_find_ventilator_peaks_spec_other_channel(self):
         with self.assertRaises(ValueError) as context:
             self.vent_timeseries.find_ventilator_peaks(
                 channel_io=(
                     self.vent_timeseries.v_vent_idx,
-                    [self.vent_timeseries.p_vent_idx, 3]),
-                overwrite=True
+                    [self.vent_timeseries.p_vent_idx, 3],
+                ),
+                overwrite=True,
             )
-        self.assertIn("channel_io[1] contains an invalid channel.",
-                      str(context.exception))
+        self.assertIn(
+            "channel_io[1] contains an invalid channel.",
+            str(context.exception),
+        )
 
     # Calculate PTPs
     p_vent.calculate_time_products(

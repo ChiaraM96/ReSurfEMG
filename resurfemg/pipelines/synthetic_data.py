@@ -18,19 +18,24 @@ logger = logging.getLogger(__name__)
 
 def simulate_raw_emg(t_end: int, fs_emg: int, emg_amp: float = 5, rr: float = 22, **kwargs) -> np.ndarray:
     """Generate realistic synthetic respiratory EMG data remixed with ECG.
+    ---------------------------------------------------------------------------
+    :param t_end: length of synthetic EMG tracing in seconds
+    :type t_end: int
+    :param fs_emg: Sampling rate
+    :type fs_emg: int
+    :param emg_amp: EMG amplitude
+    :type emg_amp: ~float
+    :param rr: Respiratory rate (/min)
+    :type rr: float
+    :param ``**kwargs``: Optional arguments: ie_ratio, tau_mus_up,
+        tau_mus_down, t_p_occs, drift_amp, noise_amp, ecg_acceleration,
+        ecg_amplitude. See data_connector.synthetic_data
+        respiratory_pattern_generator, simulate_muscle_dynamics, and
+        simulate_emg functions for specifics
+    :type ``**kwargs``: float, float, float, list[int], float, float, float
 
-    Args:
-        t_end (int): Length of synthetic EMG tracing in seconds.
-        fs_emg (int): Sampling rate.
-        emg_amp (float): EMG amplitude.
-        rr (float): Respiratory rate (/min).
-        **kwargs: Optional arguments — ie_ratio, tau_mus_up, tau_mus_down,
-            t_p_occs, drift_amp, noise_amp, ecg_acceleration, ecg_amplitude. See
-            data_connector.synthetic_data respiratory_pattern_generator,
-            simulate_muscle_dynamics, and simulate_emg functions for specifics.
-
-    Returns:
-        numpy.ndarray: The realistic synthetic EMG.
+    :returns emg_raw: The realistic synthetic EMG
+    :rtype emg_raw: numpy.ndarray
     """
     sim_parameters = {
         "ie_ratio": 1 / 2,  # ratio btw insp + expir phase
@@ -139,23 +144,27 @@ def simulate_ventilator_data(
     **kwargs,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Generate realistic synthetic ventilator tracings.
+    ---------------------------------------------------------------------------
+    :param t_end: length of synthetic ventilator tracings in seconds
+    :type t_end: int
+    :param fs_vent: Sampling rate
+    :type fs_vent: int
+    :param p_mus_amp: Respiratory muscle pressure amplitude (positive)
+    :type p_mus_amp: float
+    :param rr: Respiratory rate
+    :type rr: float
+    :param ``**kwargs``: Optional arguments: ie_ratio, tau_mus_up,
+        tau_mus_down, t_p_occs, c, r, peep, flow_cycle, flow_trigger,
+        tau_dp_up, tau_dp_down. See data_connector.synthetic_data
+        respiratory_pattern_generator, simulate_muscle_dynamics,
+        simulate_ventilator_data functions for specifics
+    :type ``**kwargs``: float, float, float, list[int], float, float, float,
+        float, float, float, float
 
-    Args:
-        t_end (int): Length of synthetic ventilator tracings in seconds.
-        fs_vent (int): Sampling rate.
-        p_mus_amp (float): Respiratory muscle pressure amplitude (positive).
-        rr (float): Respiratory rate.
-        dp (float): Driving pressure.
-        **kwargs: Optional arguments — ie_ratio, tau_mus_up, tau_mus_down,
-            t_p_occs, c, r, peep, flow_cycle, flow_trigger, tau_dp_up,
-            tau_dp_down. See data_connector.synthetic_data
-            respiratory_pattern_generator, simulate_muscle_dynamics,
-            and simulate_ventilator_data functions for specifics.
-
-    Returns:
-        tuple:
-            - numpy.ndarray: The realistic synthetic ventilator data.
-            - numpy.ndarray: The respiratory muscle pressure.
+    :returns y_vent: The realistic synthetic ventilator data
+    :rtype y_vent: numpy.ndarray
+    :returns p_mus: The respiratory muscle pressure
+    :rtype p_mus: numpy.ndarray
     """
     sim_parameters = {
         "ie_ratio": 1 / 2,  # ratio btw insp + expir phase
@@ -193,7 +202,9 @@ def simulate_ventilator_data(
     )
     t_occ_bool = np.zeros(p_mus.shape, dtype=bool)
     for t_occ in sim_parameters["t_p_occs"]:
-        t_occ_bool[int((t_occ - 1) * fs_vent) : int((t_occ + 1 / rr * 60) * fs_vent)] = True
+        t_occ_bool[
+            int((t_occ - 1) * fs_vent) : int((t_occ + 1 / rr * 60) * fs_vent)
+        ] = True
     lung_mechanics = {
         "c": 0.050,
         "r": 5,

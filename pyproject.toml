@@ -33,12 +33,14 @@ dependencies = [
     "matplotlib",
     "h5py",
     'ipywidgets',
-    "numpy >= 1.24.4",
-    "scikit-learn >= 1.3.2",
-    "neurokit2 >= 0.2.7",
-    "pywavelets >= 1.1.1",
-    "adi-reader >= 0.0.13",
-    "prettytable >= 3.12.0",
+    'numpy>=1.24.4',
+    'scikit-learn>=1.3.2',
+    'neurokit2>=0.2.7',
+    'pywavelets>=1.1.1',
+    'adi-reader>=0.0.13',
+    'prettytable>=3.12.0',
+    "statsmodels>=0.13.5",
+    "pyment",
 ]
 
 
@@ -54,7 +56,8 @@ tests = ['pytest',
          'pytest-cov',
          'pycodestyle', 
          'isort',
-         'wheel']
+         'wheel',
+         'ruff',]
 docs = ['wheel',
         'sphinx']
 dev = ['pytest', 
@@ -65,10 +68,15 @@ dev = ['pytest',
        'jupyter', 
        'ipympl',
        'sphinx',
-       'twine']
+       'twine',
+       'ruff',]
 
 [tool.setuptools.packages.find]
 include = ["resurfemg*"]
+
+[tool.setuptools.package-data]
+resurfemg = ["data_connector/config_example.json"]
+
 
 [tool.setuptools_scm]
 version_file = "resurfemg/__version__.py"
@@ -79,7 +87,7 @@ testpaths = [
 ]
      
 [tool.pylance]
-pythonVersion = "3.10"   # check with minimum supported version
+pythonVersion = "3.12"
 
 [tool.coverage.report]
 include = [
@@ -93,12 +101,12 @@ omit = [
 
 [tool.ruff]
 output-format = "concise"
-line-length = 88
+line-length = 79
 extend-include = ["*.ipynb"]
 
 [tool.ruff.lint]
 select = ["ALL"]
-pydocstyle.convention = "google" # docstring settings
+pydocstyle.convention = "numpy" # docstring settings
 ignore = [
     # Unwanted (potentially)
     "FBT",    # Using boolean arguments
@@ -120,6 +128,7 @@ ignore = [
     "D107",   # Missing docstring in `__init__`
     "COM812", # missing trailing comma
     "ISC001", # single line implicit string concatenation
+    "T201",   # print statements
 ]
 
 # Set autofixing.
@@ -138,7 +147,8 @@ extend-safe-fixes = [
     "EM",     # Exception message variables
     "RUF013", # Implicit Optional
     "B006",   # Mutable default argument
-    "TID252", # Absolute imports over relative imports
+    "TID252", # Absolute imports over relative imports,
+    "E203",   # Whitespace before ':'
 ]
 
 # Override default settings for specific rules
@@ -146,25 +156,29 @@ pylint.max-args = 9
 flake8-tidy-imports.ban-relative-imports = "all" # Disallow all relative imports.
 isort.known-first-party = ["resurfemg"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
 [tool.ruff.lint.per-file-ignores]
 "*.ipynb" = ["ERA001", "T203", "T201"] # Commented out code
-"tests/*" = [
-    "S101",    # Use of `assert` detected
-    "ANN201",  # Missing return type
-    "D103",    # Missing function docstring
-    "PLR2004", # Comparison against unnamed value
-    "SLF001",  # Private member accessed
+"tests/**/*" = [
+    "S101",     # assert used — standard in pytest
+    "PLR2004",  # magic values in comparisons (expected numbers)
+    "ANN",      # missing type annotations
+    "D",        # missing/format docstrings
+    "ARG",      # unused arguments (pytest fixtures)
+    "SLF001",   # private member access (testing internals)
+    "INP001",   # implicit namespace package (no __init__.py)
+    "FBT",      # boolean positional args
+    "PLR0913",  # too many arguments (many fixtures)
+    "PLR0915",  # too many statements
+    "N802",     # function name not lowercase (e.g. test_EMG_filter)
+    "N806",     # uppercase variable names (X, Fs, etc.)
+    "T201",     # print statements
+    "S311",     # non-crypto random (synthetic test signals)
+    "PD901",    # generic `df` variable name
+    "E501",     # line too long (long parametrize data, paths)
+    "PT009",    # Use a regular `assert` instead of unittest-style `assertEqual` (pytest)
 ]
 "docs/*" = ["ALL"]
-
-[tool.mypy]
-python_version = "3.14"
-strict = true
-#warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-disallow_any_generics = true
-check_untyped_defs = true
-no_implicit_reexport = true
-warn_redundant_casts = true
-warn_unused_ignores = true
+"!tests/**" = ["PT"]
