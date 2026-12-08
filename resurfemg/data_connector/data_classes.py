@@ -361,7 +361,7 @@ class TimeSeries:
         return peak_set
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert the TimeSeries object to a dictionary for JSON serialization."""
+        """Convert the TimeSeries object to a dict for JSON serialization."""
         return {
             "y_data": {
                 label: self._y_data[label]
@@ -1559,19 +1559,20 @@ class TimeSeries:
         valid_sel = np.asarray(valid, dtype=bool)[idx]
         n_sel = int(valid_sel.sum())
 
-        def get_values(
+        def _get_values(
             column: str,
         ) -> tuple[np.ndarray, np.ndarray] | tuple[list[None], list[None]]:
+
             if column not in peak_set.peak_df.columns:
                 return n_sel * [None], n_sel * [None]
             sample_idxs = peak_set[column][idx][valid_sel]
             return peak_set.t_data[sample_idxs], peak_set.signal[sample_idxs]
 
-        x_vals_peak, y_vals_peak = get_values("peak_idx")
-        x_vals_start, y_vals_start = get_values("start_idx")
-        x_vals_end, y_vals_end = get_values("end_idx")
+        x_vals_peak, y_vals_peak = _get_values("peak_idx")
+        x_vals_start, y_vals_start = _get_values("start_idx")
+        x_vals_end, y_vals_end = _get_values("end_idx")
 
-        def get_color_marker(
+        def _get_color_marker(
             values: str | list[str] | None, default: str
         ) -> list[str]:
             if values is None:
@@ -1580,10 +1581,10 @@ class TimeSeries:
                 values = [values]
             return (values + [values[-1]] * 2)[:3]
 
-        peak_color, start_color, end_color = get_color_marker(
+        peak_color, start_color, end_color = _get_color_marker(
             colors, "tab:red"
         )
-        peak_marker, start_marker, end_marker = get_color_marker(markers, "*")
+        peak_marker, start_marker, end_marker = _get_color_marker(markers, "*")
         if axes is None:
             _, axes = plt.subplots()
         axes_arr = np.atleast_1d(cast("Any", axes))
@@ -1687,9 +1688,7 @@ class TimeSeries:
             signal_io = (str(kwargs.get("signal_type", "env")),)
         peak_set = self._check_peak_set(self.peaks.get(peak_set_name))
 
-        idx_to_plot = kwargs.get(
-            "idx_to_plot", [i for i in range(len(peak_set))]
-        )
+        idx_to_plot = kwargs.get("idx_to_plot", list(range(len(peak_set))))
         start_idxs, end_idxs = (
             peak_set["start_idx"][idx_to_plot],
             peak_set["end_idx"][idx_to_plot],
@@ -1986,6 +1985,57 @@ def get_docstring(function_name: str) -> str | None:
     return function.__doc__
 
 
+def _make_group_method(name: str) -> Callable[..., None]:
+    """Build a TimeSeriesGroup method running TimeSeries.<name> per channel."""
+    source = getattr(TimeSeries, name, None)
+    if source is None:
+        msg = f"Method {name} not found in TimeSeries class."
+        raise AttributeError(msg)
+
+    def wrapper(
+        self: TimeSeriesGroup,
+        *,
+        channel_idxs: list[int] | np.ndarray | None = None,
+        **kw,
+    ) -> None:
+        """
+        Create a wrapper for a TimeSeries method to run on a TimeSeriesGroup.
+
+        Parameters
+        ----------
+        self : TimeSeriesGroup
+        * :
+
+        channel_idxs : list[int] | np.ndarray | None
+            (Default value = None)
+        **kw :
+        """
+        return self._run_wrapper(name, channel_idxs=channel_idxs, **kw)
+
+    functools.update_wrapper(wrapper, source)
+    sig = inspect.signature(source)
+    params = list(sig.parameters.values())
+    kwarg_index = next(
+        (
+            i
+            for i, p in enumerate(params)
+            if p.kind is inspect.Parameter.VAR_KEYWORD
+        ),
+        len(params),
+    )
+    params.insert(
+        kwarg_index,
+        inspect.Parameter(
+            "channel_idxs", inspect.Parameter.KEYWORD_ONLY, default=None
+        ),
+    )
+    # Functions have no declared __signature__ attribute; set it via Any so
+    # type checkers accept it. inspect.signature() reads it at runtime.
+    wrapper_any: Any = wrapper
+    wrapper_any.__signature__ = sig.replace(parameters=params)
+    return wrapper
+
+
 class TimeSeriesGroup:
     """Data class to store, process, and plot time series data.
 
@@ -2109,61 +2159,15 @@ class TimeSeriesGroup:
     def __iter__(self):
         return iter(self.channels)
 
-    @classmethod
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
-        for method_name in cls._available_methods:
-            if method_name not in cls.__dict__:
-                source: Callable[..., Any] | None = getattr(
-                    TimeSeries, method_name, None
-                )
-                if source is None:
-                    msg = (
-                        f"Method {method_name} not found in TimeSeries class."
-                    )
-                    raise AttributeError(msg)
+        cls._attach_group_methods()
 
-                @functools.wraps(source)
-                def make_wrapper(
-                    name: str, src: Callable[..., Any] | None
-                ) -> Callable[..., None]:
-                    def wrapper(
-                        self: TimeSeriesGroup,
-                        *,
-                        channel_idxs: list[int] | np.ndarray | None = None,
-                        **kw,
-                    ) -> None:
-                        return self._run_wrapper(
-                            name, channel_idxs=channel_idxs, **kw
-                        )
-
-                    if src is not None:
-                        functools.update_wrapper(wrapper, src)
-                        sig = inspect.signature(src)
-                        params = list(sig.parameters.values())
-                        channel_idxs_param = inspect.Parameter(
-                            "channel_idxs",
-                            inspect.Parameter.KEYWORD_ONLY,
-                            default=None,
-                        )
-                        kwarg_index = next(
-                            (
-                                idx
-                                for idx, param in enumerate(params)
-                                if param.kind is inspect.Parameter.VAR_KEYWORD
-                            ),
-                            len(params),
-                        )
-                        params.insert(
-                            kwarg_index,
-                            channel_idxs_param,
-                        )
-                        wrapper.__signature__ = sig.replace(  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
-                            parameters=params
-                        )
-                    return wrapper
-
-                setattr(cls, method_name, make_wrapper(method_name, source))
+    @classmethod
+    def _attach_group_methods(cls) -> None:
+        for name in cls._available_methods:
+            if name not in cls.__dict__:
+                setattr(cls, name, _make_group_method(name))
 
     @classmethod
     def import_from_json(cls, filename: str) -> TimeSeriesGroup:
@@ -2176,38 +2180,56 @@ class TimeSeriesGroup:
         and PeaksSets are then restored as saved, without recomputing peak
         validity. All channels and PeaksSets share the stored time axis.
 
-        Args:
-            filename (str): Path to a gzip-compressed JSON file created by
-                ``export_to_json``.
+        Parameters
+        ----------
+        filename : str
+            Path to a gzip-compressed JSON file created by
+            ``export_to_json``.
 
-        Returns:
-            TimeSeriesGroup: Instance of the class this method is called on,
-                e.g. ``EmgDataGroup.import_from_json(...)`` returns an
-                ``EmgDataGroup``.
 
-        Raises:
-            KeyError: If required fields ("metadata", "data", "t_data", or
-                the sampling rate) are missing from the file.
-            OSError: If the file is not gzip-compressed.
-            json.JSONDecodeError: If the file content is not valid JSON.
+        Returns
+        -------
+        TimeSeriesGroup
+            Instance of the class this method is called on,
+            e.g. ``EmgDataGroup.import_from_json(...)`` returns an
+            ``EmgDataGroup``.
 
-        Warns:
-            UserWarning: If the file was exported from a different class than
-                the one used to load it.
-
-        Note:
+        Raises
+        ------
+        KeyError
+            If required fields ("metadata", "data", "t_data", or
+            the sampling rate) are missing from the file.
+        OSError
+            If the file is not gzip-compressed.
+        json.JSONDecodeError
+            If the file content is not valid JSON.
+        UserWarning
+            If the file was exported from a different class than
+            the one used to load it.
+            Note:
+        UserWarning
+            If the file was exported from a different class than
+            the one used to load it.
+            Note:
             - "env_ci" is stored in memory as a ``(lower, upper)`` tuple but
-              loads as a ``(2, n_samp)`` array. Indexing with ``[0]``/``[1]``
-              behaves the same.
+            loads as a ``(2, n_samp)`` array. Indexing with ``[0]``/``[1]``
+            behaves the same.
+        UserWarning
+            If the file was exported from a different class than
+            the one used to load it.
+            Note:
+            - "env_ci" is stored in memory as a ``(lower, upper)`` tuple but
+            loads as a ``(2, n_samp)`` array. Indexing with ``[0]``/``[1]``
+            behaves the same.
             - Integer keys in ``param`` dicts are loaded as strings (JSON only
-              supports string keys).
+            supports string keys).
+            Example:
 
-        Example:
-            >>> emg = EmgDataGroup.import_from_json("patient_01.json.gz")
+        >>> emg = EmgDataGroup.import_from_json("patient_01.json.gz")
             >>> emg[1].peaks["breaths"].peak_df.head()
         """
         with gzip.open(filename, "rt") as fin:
-            dump = json.load(fin, object_hook=fu._json_object_hook)
+            dump = json.load(fin, object_hook=fu._json_object_hook)  # noqa: SLF001
 
         object_type = dump.get("object_type")
         if object_type is not None and object_type != cls.__name__:
@@ -2225,7 +2247,8 @@ class TimeSeriesGroup:
         y_raw = np.asarray(
             [data[str(i)]["y_data"]["raw"] for i in range(len(data))]
         )
-        # Run the real __init__ so subclass attributes (ecg_idx, p_vent_idx, peep) exist
+        # Run the real __init__ so subclass attributes
+        # (ecg_idx, p_vent_idx, peep) exist
         group = cls(
             y_raw,
             t_data=t_data,
@@ -2513,31 +2536,59 @@ class TimeSeriesGroup:
         is saved as ``object_type`` so the file can be checked on import.
         Reload with ``import_from_json`` on the same class.
 
-        Args:
-            filename (str): Output path, conventionally ending in ``.json.gz``.
-                Existing files are overwritten.
-            compression_level (int, optional): gzip compression level, 1
-                (fastest) to 9 (smallest). Default is 6.
+        Parameters
+        ----------
+        filename : str
+            Output path, conventionally ending in ``.json.gz``.
+            Existing files are overwritten.
+        compression_level : int
+            gzip compression level, 1
+            (fastest) to 9 (smallest). Default is 6.
 
-        Raises:
-            TypeError: If a stored value cannot be serialized, e.g. a
-                ``pandas.Timestamp`` in a DataFrame or a custom object in
-                ``param``.
-
-        Note:
+        Raises
+        ------
+        TypeError
+            If a stored value cannot be serialized, e.g. a
+            ``pandas.Timestamp`` in a DataFrame or a custom object in
+            ``param``.
+            Note:
+        TypeError
+            If a stored value cannot be serialized, e.g. a
+            ``pandas.Timestamp`` in a DataFrame or a custom object in
+            ``param``.
+            Note:
             - Only the default signal types ("raw", "filt", "clean", "env",
-              "env_ci", "baseline") are exported; custom signal types are
-              dropped.
+            "env_ci", "baseline") are exported; custom signal types are
+            dropped.
+        TypeError
+            If a stored value cannot be serialized, e.g. a
+            ``pandas.Timestamp`` in a DataFrame or a custom object in
+            ``param``.
+            Note:
+            - Only the default signal types ("raw", "filt", "clean", "env",
+            "env_ci", "baseline") are exported; custom signal types are
+            dropped.
             - NaN and inf are written as ``NaN``/``Infinity``. Python's json
-              module reads these, but strict JSON parsers in other languages
-              do not.
+            module reads these, but strict JSON parsers in other languages
+            do not.
+        TypeError
+            If a stored value cannot be serialized, e.g. a
+            ``pandas.Timestamp`` in a DataFrame or a custom object in
+            ``param``.
+            Note:
+            - Only the default signal types ("raw", "filt", "clean", "env",
+            "env_ci", "baseline") are exported; custom signal types are
+            dropped.
+            - NaN and inf are written as ``NaN``/``Infinity``. Python's json
+            module reads these, but strict JSON parsers in other languages
+            do not.
             - JSON stores numbers as text, so files are larger and slower to
-              write than binary formats. Expect roughly 80 MB and tens of
-              seconds for a 7-minute, 2-channel, 2048 Hz recording with full
-              processing.
+            write than binary formats. Expect roughly 80 MB and tens of
+            seconds for a 7-minute, 2-channel, 2048 Hz recording with full
+            processing.
+            Example:
 
-        Example:
-            >>> emg.export_to_json("patient_01.json.gz")
+        >>> emg.export_to_json("patient_01.json.gz")
         """
         dump = {
             "metadata": {
@@ -2558,7 +2609,10 @@ class TimeSeriesGroup:
         ) as fout:
             # Streams to the file; compact separators, no indent
             json.dump(
-                dump, fout, separators=(",", ":"), default=fu._json_default
+                dump,
+                fout,
+                separators=(",", ":"),
+                default=fu._json_default,  # noqa: SLF001
             )
 
     def to_numpy(
@@ -2651,7 +2705,7 @@ class TimeSeriesGroup:
             parameter_name: str | None = None,
             signal_io: tuple[str, ...] = ("baseline",),
         ) -> None:
-            """Calculate the time product, i.e. area under the curve for a PeaksSet."""
+            """Calculate the time product for a PeaksSet."""
             ...
 
         def envelope(
@@ -2779,6 +2833,9 @@ class TimeSeriesGroup:
             """
 
         ...
+
+
+TimeSeriesGroup._attach_group_methods()  # noqa: SLF001
 
 
 class EmgDataGroup(TimeSeriesGroup):
@@ -3040,17 +3097,6 @@ class EmgDataGroup(TimeSeriesGroup):
             logger.warning("Channel raw signals used for ECG peak detection.")
         return kwargs
 
-    def set_ecg_idx(self, ecg_idx: int | str) -> None:
-        """Set the ECG channel index in the group.
-
-        Args:
-                ecg_idx (int or str): ECG channel index or label.
-        """
-        if isinstance(ecg_idx, int):
-            self.ecg_idx = ecg_idx
-        elif isinstance(ecg_idx, str):
-            self.ecg_idx = self.labels.index(ecg_idx)
-
     def filter(
         self,
         channel_idxs: list[int] | np.ndarray | None = None,
@@ -3090,89 +3136,6 @@ class EmgDataGroup(TimeSeriesGroup):
             order=order,
             **kwargs,
         )
-
-    if TYPE_CHECKING:
-
-        def test_emg_quality(
-            self,
-            channel_idxs: list[int] | np.ndarray | None = None,
-            *,
-            signal_io: tuple[str, str] = ("raw", "filt"),
-            **kwargs,
-        ) -> None:
-            """Test the quality of the EMG signal for the indicated channels."""
-
-        ...
-
-        def filter_emg(
-            self,
-            channel_idxs: list[int] | np.ndarray | None = None,
-            *,
-            signal_io: tuple[str, str] = ("raw", "filt"),
-            hp_cf: float = 20.0,
-            lp_cf: float = 500.0,
-            order: int = 3,
-            **kwargs,
-        ) -> None:
-            """Apply EMG band-pass filtering to the indicated channels."""
-
-        ...
-
-        def detect_emg_breaths(
-            self,
-            threshold: int = 0,
-            prominence_factor: float = 0.5,
-            min_peak_width_s: int | None = None,
-            peak_set_name: str = "breaths",
-            start_idx: int = 0,
-            end_idx: int | None = None,
-            overwrite: bool = True,
-            signal_io: tuple[str, str] = ("env", "baseline"),
-        ) -> None:
-            """Detect EMG breaths in the indicated channels."""
-
-        ...
-
-        def get_ecg_peaks(
-            self,
-            channel_idxs: list[int] | np.ndarray | None = None,
-            *,
-            ecg_raw: np.ndarray | None = None,
-            bp_filter: bool = True,
-            overwrite: bool = True,
-            name: str = "ecg",
-        ) -> None:
-            """Detect and store ECG peaks for the indicated channels."""
-
-        ...
-
-        def gating(
-            self,
-            channel_idxs: list[int] | np.ndarray | None = None,
-            *,
-            signal_io: tuple[str, str] = ("filt", "clean"),
-            ecg_peakset_name: str = "ecg",
-            gate_width_samples: int | None = None,
-            fill_method: int = 3,
-            **kwargs,
-        ) -> None:
-            """Remove ECG artefacts from the indicated channels using gating."""
-
-        ...
-
-        def wavelet_denoising(
-            self,
-            channel_idxs: list[int] | np.ndarray | None = None,
-            *,
-            signal_io: tuple[str, str] = ("filt", "clean"),
-            ecg_peakset_name: str = "ecg",
-            n: int | None = None,
-            fixed_threshold: float | None = None,
-            **kwargs,
-        ) -> None:
-            """Remove ECG artefacts from the indicated channels with wavelets."""
-
-        ...
 
 
 class VentilatorDataGroup(TimeSeriesGroup):

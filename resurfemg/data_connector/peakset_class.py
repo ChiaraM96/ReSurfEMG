@@ -7,30 +7,29 @@ Provides ``PeaksSet``, which keeps a signal, its time axis and a table
 of peaks, and runs on/offset detection and peak quality tests on them.
 """
 
+from collections.abc import Sequence
 from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from resurfemg.postprocessing.event_detection import (
     onoffpeak_baseline_crossing,
     onoffpeak_slope_extrapolation,
 )
 
-numeric = int | float | np.number
 
-array_like = np.ndarray | list | tuple
-
-
-def _check_array_like(var: Any, var_name: str) -> np.ndarray:
+def _check_array_like(var: Any, var_name: str) -> NDArray[Any]:  # noqa: ANN401
     """Check if the variable is array-like and convert it to a numpy array.
 
     Args:
         var: The variable to check.
         var_name (str): The name of the variable for error messages.
     """
-    if isinstance(var, array_like) and not isinstance(var, (str, bytes)):
+    if isinstance(var, (Sequence, np.ndarray)) and not isinstance(
+        var, (str, bytes)
+    ):
         return np.asarray(var)
     msg = f"Invalid {var_name} type: '{type(var).__name__}'."
     raise TypeError(msg)
@@ -107,15 +106,14 @@ class PeaksSet:
 
     def __init__(
         self,
-        signal: array_like,
-        t_data: array_like,
-        peak_idxs: array_like | None = None,
+        signal: ArrayLike,
+        t_data: ArrayLike,
+        peak_idxs: ArrayLike | None = None,
     ) -> None:
         """Store the signal and initialize the peak tables.
 
         See the class docstring for parameters and raised exceptions.
         """
-
         self.t_data = _check_array_like(t_data, "t_data")
         self.signal = _check_array_like(signal, "signal")
 
@@ -151,7 +149,7 @@ class PeaksSet:
         return self.peak_df.keys()
 
     def to_dict(self, export_time_data: bool = False) -> dict:
-        """Convert the PeaksSet object to a dictionary for JSON serialization."""
+        """Convert the PeaksSet object to a dict for JSON serialization."""
         export_dict = {
             "signal": self.signal,
             "peak_df": self.peak_df,

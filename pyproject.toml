@@ -68,7 +68,11 @@ dev = ['pytest',
        'ipympl',
        'sphinx',
        'twine',
-       'ruff',]
+       'ruff',
+       'pyment',
+       'anywidget[dev]',
+       'complexipy',
+       'PyQt5']
 
 [tool.setuptools.packages.find]
 include = ["resurfemg*"]
@@ -76,7 +80,10 @@ include = ["resurfemg*"]
 [tool.setuptools.package-data]
 resurfemg = ["data_connector/config_example.json"]
 
-
+[tool.uv]
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
 [tool.setuptools_scm]
 version_file = "resurfemg/__version__.py"
 

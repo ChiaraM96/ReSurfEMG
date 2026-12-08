@@ -15,11 +15,14 @@ platform but AdichtReader can only be instantiated on Windows.
 """  # noqa: CPY001
 
 import platform
+import warnings
+from math import ceil
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 from prettytable import PrettyTable
 
 from resurfemg.helper_functions.math_operations import get_dict_key_where_value
@@ -181,7 +184,7 @@ class AdichtReader:
             "Records",
             "Samples",
             "Sampling Rate (Hz)",
-            "timestep (s)",
+            "Time Step (s)",
             "Units",
         ]
         table.align["Name"] = "l"
@@ -208,7 +211,7 @@ class AdichtReader:
                     ", ".join(map(str, channel.n_samples)),
                     ", ".join(map(str, channel.fs)),
                     ", ".join(map(str, channel.dt)),
-                    channel.units,
+                    ", ".join(map(str, channel.units)),
                 ]
             )
         self.metadata = channel_info
@@ -301,7 +304,8 @@ class AdichtReader:
         if channel_ids is None and channel_idxs is None:
             msg = "Either channel_id or channel_idx must be set."
             raise ValueError(msg)
-        return []
+        msg = "Both channel_id and channel_idx are set; pass one as None."
+        raise ValueError(msg)
 
     def _get_record_idx(
         self,
@@ -322,8 +326,8 @@ class AdichtReader:
 
         Returns
         -------
-        int
-            Record index. ``0`` if both arguments are given.
+        int | None
+            Record index. ``None`` if both arguments are given.
 
         Raises
         ------
@@ -337,7 +341,8 @@ class AdichtReader:
         if record_id is None and record_idx is None:
             msg = "Either record_id or record_idx must be set."
             raise ValueError(msg)
-        return 0
+        msg = "Both record_id and record_idx are set; pass one as None."
+        raise ValueError(msg)
 
     def get_units(
         self,
@@ -390,9 +395,10 @@ class AdichtReader:
     def resample_channel(
         self,
         fs_target: int,
-        channel_idx: list[int] | int | None = None,
+        channel_idx: int | None = None,
         record_idx: int | None = None,
-        **kwargs,
+        channel_id: int | None = None,
+        record_id: int | None = None,
     ) -> pd.DataFrame:
         """Resample one channel of one record to a target sampling rate.
 
@@ -405,18 +411,19 @@ class AdichtReader:
         ----------
         fs_target : int
             Target sampling rate in Hz.
-        channel_idx : list[int] | int | None, optional
-            Index of the channel to resample. If a list is given, only
-            the first channel is used. Ignored if ``channel_id`` is
+        channel_idx : int | None, optional
+            Index of the channel to resample. Ignored if ``channel_id`` is
             passed in ``kwargs``.
         record_idx : int | None, optional
             Index of the record to resample. Ignored if ``record_id``
             is passed in ``kwargs``.
-        **kwargs
-            Alternative selectors by ID instead of index:
+        channel_id : int | None, optional
+            ID of the channel to resample. Ignored if ``channel_idx`` is
+            passed in ``kwargs``.
+        record_id : int | None, optional
+            ID of the record to resample. Ignored if ``record_idx`` is
+            passed in ``kwargs``.
 
-            - channel_id (int, optional): ID of the channel to resample.
-            - record_id (int, optional): ID of the record to resample.
 
         Returns
         -------
@@ -441,12 +448,49 @@ class AdichtReader:
         are filled by linear interpolation; no anti-aliasing filter is
         applied before downsampling.
         """
+
+        def _antialiasing(
+            data: NDArray[np.float64], fs_original: float, fs_target: float
+        ) -> NDArray[np.float64]:
+            """Apply a low-pass filter to the data before downsampling.
+
+            Parameters
+            ----------
+            data : NDArray[np.float64]
+                The original signal data.
+            fs_original : float
+                The original sampling rate in Hz.
+            fs_target : float
+                The target sampling rate in Hz.
+
+            Returns
+            -------
+            NDArray[np.float64]
+                The filtered signal data.
+            """
+            if fs_target >= fs_original:
+                return data  # No filtering needed if upsampling or same rate
+
+            from scipy.signal import butter, sosfiltfilt  # noqa: PLC0415
+
+            nyquist = 0.5 * fs_original
+            cutoff = 0.5 * fs_target  # Cutoff frequency for anti-aliasing
+            normal_cutoff = cutoff / nyquist
+            sos = butter(
+                N=4, Wn=normal_cutoff, btype="low", analog=False, output="sos"
+            )
+            return sosfiltfilt(sos, data)
+
         _channel_idx = self._get_channel_idx(
-            channel_ids=kwargs.get("channel_id"),
-            channel_idxs=cast("list[int] | None", channel_idx),
+            channel_ids=[channel_id]
+            if isinstance(channel_id, int)
+            else channel_id,
+            channel_idxs=[channel_idx]
+            if isinstance(channel_idx, int)
+            else channel_idx,
         )[0]
         _record_idx = self._get_record_idx(
-            record_id=kwargs.get("record_id"),
+            record_id=record_id,
             record_idx=record_idx,
         )
         # Check that the channel exists
@@ -456,14 +500,16 @@ class AdichtReader:
 
         # Load the channel and check its original sampling rate
         _channel = self.adicht_data.channels[_channel_idx]
-        if fs_target == 1 / _channel.dt[_record_idx]:
-            msg = "target_rate equals current_rate"
-            raise UserWarning(msg)
-
-        # Load the record into a DataFrame with a time index
         df = pd.DataFrame(
             {_channel.name: _channel.get_data(self.record_map[_record_idx])}
         )
+        if np.isclose(fs_target, 1 / _channel.dt[_record_idx], rtol=1e-2):
+            msg = "target_rate equals current_rate"
+            warnings.warn(msg, UserWarning)
+            return df
+
+        # Load the record into a DataFrame with a time index
+
         df.index = pd.to_timedelta(
             df.index * _channel.dt[_record_idx], unit="s"
         )
@@ -472,7 +518,7 @@ class AdichtReader:
         dt_target_timedelta = pd.to_timedelta(1 / fs_target, unit="s")
 
         fs_original = _channel.fs[_record_idx]
-        n_samples_target = int(
+        n_samples_target = ceil(
             _channel.n_samples[_record_idx] * (fs_target / fs_original)
         )
 
@@ -487,7 +533,12 @@ class AdichtReader:
 
         # Merge both grids, interpolate, and keep the target grid
         df_combined = empty_df.combine_first(df)
+        # first, apply anti-aliasing filter if downsampling
+
         df_combined = df_combined.interpolate(method="linear")
+        df_combined[_channel.name] = _antialiasing(
+            df_combined[_channel.name].values, fs_original, fs_target
+        )
         return df_combined.resample(dt_target_timedelta).interpolate(
             method="linear"
         )
@@ -497,7 +548,8 @@ class AdichtReader:
         channel_idxs: list[int] | None = None,
         record_idx: int | None = None,
         resample_channels: dict[int, int] | None = None,
-        **kwargs,
+        record_id: int | None = None,
+        channel_ids: list[int] | None = None,
     ) -> tuple[pd.DataFrame, int]:
         """Extract data from the given channels of one record.
 
@@ -522,12 +574,10 @@ class AdichtReader:
             Maps channel index to target sampling rate in Hz, e.g.
             ``{1: 2000, 3: 2000}`` resamples channels 1 and 3 to 2 kHz.
             Channels not listed keep their native rate.
-        **kwargs
-            Alternative selectors by ID instead of index:
-
-            - channel_ids (list[int], optional): IDs of the channels to
-                extract.
-            - record_id (int, optional): ID of the record to extract.
+        record_id : int | None, optional
+            ID of the record to extract.
+        channel_ids : list[int] | None, optional
+            IDs of the channels to extract.
 
         Returns
         -------
@@ -545,11 +595,11 @@ class AdichtReader:
             invalid, or if the output channels have different sampling rates.
         """
         _channel_idxs = self._get_channel_idx(
-            channel_ids=kwargs.get("channel_ids"),
+            channel_ids=channel_ids,
             channel_idxs=channel_idxs,
         )
         _record_idx = self._get_record_idx(
-            record_id=kwargs.get("record_id"),
+            record_id=record_id,
             record_idx=record_idx,
         )
 
@@ -568,15 +618,19 @@ class AdichtReader:
 
                 for column in resampled_df.columns:
                     data_dict[column] = resampled_df[column].values
-                fs_out.append(resample_channels[idx])
+                fs_out.append(int(resample_channels[idx]))
             else:
                 np_data = self.adicht_data.channels[idx].get_data(
                     self.record_map[_record_idx]
                 )
                 channel_name = self.adicht_data.channels[idx].name
+                if channel_name in data_dict:
+                    channel_name = f"{channel_name}_{idx}"
                 data_dict[channel_name] = np_data
                 non_resampled_channels.append(idx)
-                fs_out.append(self.adicht_data.channels[idx].fs[_record_idx])
+                fs_out.append(
+                    int(self.adicht_data.channels[idx].fs[_record_idx])
+                )
 
         if len(set(fs_out)) > 1:
             msg = "Output channels have different sampling rates."
@@ -584,9 +638,14 @@ class AdichtReader:
 
         df = pd.DataFrame(data_dict)
         # Use a non-resampled channel to define the output time index
-        leader_channel = self.adicht_data.channels[non_resampled_channels[0]]
-        df.index = pd.to_timedelta(
-            df.index * leader_channel.dt[_record_idx], unit="s"
-        )
-
-        return df, int(leader_channel.fs[_record_idx])
+        if len(non_resampled_channels) > 0:
+            leader_channel = self.adicht_data.channels[
+                non_resampled_channels[0]
+            ]
+            df.index = pd.to_timedelta(
+                df.index * leader_channel.dt[_record_idx], unit="s"
+            )
+            return df, int(leader_channel.fs[_record_idx])
+        # If all channels were resampled, use the first channel's rate
+        df.index = pd.to_timedelta(df.index * (1 / fs_out[0]), unit="s")
+        return df, fs_out[0]

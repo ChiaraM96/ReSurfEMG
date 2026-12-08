@@ -20,7 +20,6 @@ from typing import ClassVar
 import pandas as pd
 
 logger = logging.getLogger(__name__)
-CURRENT_DIR = Path.cwd()
 BUF_SIZE = 65536
 
 
@@ -47,7 +46,7 @@ def convert_to_os_path(
 
 
 def find_project_root(
-    current_dir: Path | str = CURRENT_DIR,
+    current_dir: Path | str | None = None,
     marker_file: str | None = None,
     prefer_build_markers: bool = True,
 ) -> Path | None:
@@ -89,6 +88,8 @@ def find_project_root(
     """
     if isinstance(current_dir, str):
         current_dir = Path(current_dir)
+    if current_dir is None:
+        current_dir = Path.cwd()
     start = current_dir.resolve()
     if marker_file is not None:
         build_markers = {marker_file}
@@ -248,6 +249,22 @@ class Config:
             print("The following name-path combinations are configured:")
             self.print_config()
         self.validate(_path, force=force)
+        self._set_default_locations()
+
+    def _set_default_locations(self) -> None:
+        if self.repo_root is not None:
+            self.default_locations = (
+                Path.cwd() / "config.json",
+                self.repo_root / "config.json",
+                Path.home() / ".resurfemg" / "config.json",
+                Path("/etc/resurfemg/config.json"),
+            )
+        else:
+            self.default_locations = (
+                Path.cwd() / "config.json",
+                Path.home() / ".resurfemg" / "config.json",
+                Path("/etc/resurfemg/config.json"),
+            )
 
     def usage(self) -> str:
         """Provide usage instructions for configuring paths.
@@ -353,19 +370,8 @@ class Config:
             test_data_path = (
                 str(test_path) if test_path.is_dir() else "{}/test_data"
             )
-            self.default_locations = (
-                Path.cwd() / "config.json",
-                self.repo_root / "config.json",
-                Path.home() / ".resurfemg" / "config.json",
-                Path("/etc/resurfemg/config.json"),
-            )
         else:
             test_data_path = "{}/test_data"
-            self.default_locations = (
-                Path.cwd() / "config.json",
-                Path.home() / ".resurfemg" / "config.json",
-                Path("/etc/resurfemg/config.json"),
-            )
         return {
             "root_data": "{}/not_pushed",
             "test_data": test_data_path,
@@ -406,10 +412,11 @@ class Config:
         json.JSONDecodeError
             If the config file is not valid JSON.
         """
+        location = Path(location) if location is not None else None
+        if location is not None and location.is_dir():
+            location = location / "config.json"
         locations = (
-            [Path(location)]
-            if location is not None
-            else self.default_locations
+            [location] if location is not None else self.default_locations
         )
         _failed_paths = []
         for _path in locations:
@@ -420,7 +427,7 @@ class Config:
                 _failed_paths.append(_path)
                 continue
             if verbose:
-                logger.info("Loaded config file from:\n%s", _path)
+                print("Loaded config file from:\n%s", _path)
             break
         else:
             msg = (
@@ -642,10 +649,19 @@ class Config:
         FileExistsError
             If ``config.json`` already exists and ``force`` is False.
         """
+        rename_file = False
         if location is not None:
             location = location.resolve()
+            if location.suffix == ".json":
+                if location.exists() and not force:
+                    msg = (
+                        f"Config file already exists at {location}."
+                        " Use `force=True` to overwrite."
+                    )
+                    raise FileExistsError(msg)
+                rename_file = True
             base_path = (
-                location.parent if location.name == "config.json" else location
+                location.parent if location.suffix == ".json" else location
             )
         elif self.repo_root is not None:
             base_path = self.repo_root
@@ -653,6 +669,10 @@ class Config:
             base_path = Path.cwd()
 
         self.create_config_from_example(base_path, force=force)
+        if rename_file and location is not None:
+            new_path = base_path / "config.json"
+            new_path.rename(location)
+            return location
         return base_path / "config.json"
 
     def create_config_from_example(

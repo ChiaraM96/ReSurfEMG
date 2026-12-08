@@ -88,7 +88,7 @@ def _load_by_extension(
             resample_channels=kwargs.get("resample_channels"),
             verbose=v,
         ),
-        "txt": load_biopac_txt,
+        "txt": lambda fp, _: load_biopac_txt(fp),
     }
 
     if verbose:
@@ -137,20 +137,24 @@ def _validate_channel_labels(
         If the labels are not unique (raised as an exception, not
         emitted as a warning).
     """
-    if isinstance(labels, list) and len(labels) == data_df.shape[1]:
-        if not all(isinstance(channel, str) for channel in labels):
-            msg = "All channel names should be str"
-            raise TypeError(msg)
-        if len(labels) != len(set(labels)):
-            msg = "Channel names should be unique"
+    if isinstance(labels, list):
+        if len(labels) == data_df.shape[1]:
+            if not all(isinstance(channel, str) for channel in labels):
+                msg = "All channel names should be str"
+                raise TypeError(msg)
+            if len(labels) != len(set(labels)):
+                msg = "Channel names should be unique"
+                raise UserWarning(msg)
+            if verbose:
+                print(
+                    "Renamed channels:",
+                    *zip(data_df.columns, labels, strict=False),
+                    "...",
+                )
+            data_df.columns = labels
+        elif len(labels) != len(data_df.columns):
+            msg = "Number of labels does not match number of columns"
             raise UserWarning(msg)
-        if verbose:
-            print(
-                "Renamed channels:",
-                *zip(data_df.columns, labels, strict=False),
-                "...",
-            )
-        data_df.columns = labels
     return data_df
 
 
@@ -236,9 +240,11 @@ def load_file(
         TypeError
             If an index is not an int or is out of range.
         """
-        channel_idxs = list(
-            kwargs.get("channel_idxs", list(range(data_df.shape[1])))
+        channel_idxs: list[int] = kwargs.get(
+            "channel_idxs", list(range(data_df.shape[1]))
         )
+        if isinstance(channel_idxs, np.ndarray):
+            channel_idxs = channel_idxs.tolist()
 
         if not all(
             isinstance(idx, int) and 0 <= idx < data_df.shape[1]
@@ -359,12 +365,13 @@ def load_mat(
         print("Loaded .mat, extracting data ...")
     if isinstance(key_name, str):
         loaded_data = mat_dict[key_name]
-        if loaded_data.shape[0] > loaded_data.shape[1]:
-            loaded_data = np.rot90(loaded_data)
+        if loaded_data.shape[1] > loaded_data.shape[0]:
+            loaded_data = loaded_data.T
             if verbose:
                 print("Transposed loaded data.")
-        data_df = pd.DataFrame(loaded_data.T)
-        print("Loading data completed")
+        data_df = pd.DataFrame(loaded_data)
+        if verbose:
+            print("Loading data completed")
     else:
         msg = "No key_name provided."
         raise TypeError(msg)
@@ -396,7 +403,7 @@ def _has_header(file_path: PATH_LIKE, nrows: int = 20) -> bool:
     return tuple(df.dtypes) != tuple(df_header.dtypes)
 
 
-def _chech_row_wise(file_path: PATH_LIKE, nrows: int = 20) -> bool:
+def _is_column_oriented(file_path: PATH_LIKE, nrows: int = 20) -> bool:
     """Guess whether a CSV file is column-oriented.
 
     Despite the name, this returns True for column-oriented files (one
@@ -459,7 +466,7 @@ def load_csv(
     file_path = Path(file_path)
     if verbose:
         print("Loading .csv ...")
-    row_wise = _chech_row_wise(file_path, nrows=20)
+    row_wise = _is_column_oriented(file_path, nrows=20)
     if (row_wise is False) and (force_col_reading is not True):
         msg = (
             "The provided .csv is row based. This could yield "
@@ -479,7 +486,8 @@ def load_csv(
             print("Loaded .csv, extracting data ...")
         csv_data = pd.read_csv(file_path, header=None)
         data_df = pd.DataFrame(csv_data.to_numpy())
-    print("Loading data completed")
+    if verbose:
+        print("Loading data completed")
 
     return data_df, metadata
 
@@ -504,10 +512,11 @@ def load_npy(
         Metadata of the loaded data.
 
     """
-    print("Loaded .npy, extracting data ...")
+    if verbose:
+        print("Loaded .npy, extracting data ...")
     np_data = np.load(file_path)
-    if np_data.shape[0] > np_data.shape[1]:
-        np_data = np.rot90(np_data)
+    if np_data.shape[1] > np_data.shape[0]:
+        np_data = np_data.T
         if verbose:
             print("Transposed loaded data.")
     data_df = pd.DataFrame(np_data)
@@ -547,9 +556,8 @@ def load_adicht(
         The extracted metadata.
     """
     if platform.system() != "Windows":
-        msg = "AdichtReader only availabe on Windows."
+        msg = "AdichtReader only available on Windows."
         raise UserWarning(msg)
-        return pd.DataFrame(), {}
     from resurfemg.data_connector.adicht_reader import AdichtReader  # noqa: PLC0415
 
     if verbose:
@@ -561,20 +569,24 @@ def load_adicht(
     adicht_data = AdichtReader(str(file_path))
     if verbose:
         adicht_data.print_metadata()
-    adi_meta = adicht_data.generate_metadata()
+
     if channel_idxs is None:
         channel_idxs = list(adicht_data.channel_map.keys())
-    fs_sel = [adi_meta[idx]["fs"][0] for idx in channel_idxs]
-    if len(set(fs_sel)) > 1:
+    adi_meta = adicht_data.generate_metadata()
+    fs_sel = [adi_meta[idx]["fs"][record_idx] for idx in channel_idxs]
+    if len(set(fs_sel)) > 1 and resample_channels is None:
         warnings.warn(
             """\nMultiple sampling rates detected, which cannot be parsed into
-            one numpy array. Please specify the channel_idxs to select a
-            subset of channels with the same sampling rate or resample
-            channels with the resample_channels argument.\n"""
+                one numpy array. Please specify the channel_idxs to select a
+                subset of channels with the same sampling rate or resample
+                channels with the resample_channels argument.\n"""
         )
         max_fs = max(fs_sel)
-        channel_idxs = [i for i, fs in enumerate(fs_sel) if fs == max_fs]
-
+        channel_idxs = [
+            idx
+            for idx, fs in zip(channel_idxs, fs_sel, strict=False)
+            if fs == max_fs
+        ]
     data_df, fs_emg = adicht_data.extract_data(
         channel_idxs=channel_idxs,
         record_idx=record_idx,
@@ -585,8 +597,9 @@ def load_adicht(
         "channel_idxs": channel_idxs,
         "labels": adicht_data.get_labels(channel_idxs),
         "units": adicht_data.get_units(channel_idxs, record_idx),
-        "record_id": record_idx,
+        "record_idx": record_idx,
     }
+
     if verbose:
         print("Loading data completed")
 
@@ -617,7 +630,6 @@ def poly5unpad(to_be_read: PATH_LIKE) -> NDArray[np.float64]:
 
 def load_biopac_txt(
     path: str,
-    verbose: bool = True,  # noqa: ARG001
 ) -> tuple[pd.DataFrame, dict]:
     """Load a Biopac/AcqKnowledge tab-delimited ``.txt`` export.
 
@@ -815,7 +827,10 @@ def poly_dvrman(file_name: PATH_LIKE) -> NDArray[np.float64]:
 
     """
     data_samples = Poly5Reader(file_name)
-    return np.vstack([data_samples.samples[:6], data_samples.samples[12:]])
+    sample_number = data_samples.num_samples
+    return np.vstack([data_samples.samples[:6], data_samples.samples[12:]])[
+        :, :sample_number
+    ]
 
 
 def dvrmn_csv_to_array(file_name: PATH_LIKE) -> NDArray[np.float64]:

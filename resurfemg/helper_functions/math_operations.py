@@ -529,4 +529,5 @@ def get_dict_key_where_value(dictionary: dict, value: Any) -> Any:  # noqa: ANN4
     for key, val in dictionary.items():
         if val == value:
             return key
-    return None
+    msg = f"Value {value} not found in dictionary."
+    raise ValueError(msg)

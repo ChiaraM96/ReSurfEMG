@@ -2,14 +2,16 @@
 ecg removal and envelope calculation"""
 
 import multiprocessing
-import unittest
 import os
+import unittest
 from math import pi
+
 import numpy as np
 import pytest
+
+import resurfemg.helper_functions.math_operations as mo
 from resurfemg.data_connector.tmsisdk_lite import Poly5Reader
 from resurfemg.preprocessing.filtering import emg_bandpass_butter
-import resurfemg.helper_functions.math_operations as mo
 
 sample_emg = os.path.join(
     os.path.abspath(
@@ -54,7 +56,7 @@ class TestDerivative(unittest.TestCase):
         y_t = np.sin(t * 2 * pi)
         dy_dt_ref = 2 * pi * np.cos(t * 2 * pi)[:-1]
         dy_dt_fun = mo.derivative(y_t, fs)
-        error = np.sum(np.abs((dy_dt_ref - dy_dt_fun))) / (
+        error = np.sum(np.abs(dy_dt_ref - dy_dt_fun)) / (
             np.max(np.abs(dy_dt_ref)) * len(t) - 1
         )
 
@@ -299,7 +301,8 @@ class TestGetDictKeyWhereValue:
         assert mo.get_dict_key_where_value({"a": 1, "b": 2, "c": 2}, 2) == "b"
 
     def test_missing(self):
-        assert mo.get_dict_key_where_value({"a": 1}, 3) is None
+        with pytest.raises(ValueError, match="not found"):
+            mo.get_dict_key_where_value({"a": 1}, 3)
 
 
 if __name__ == "__main__":

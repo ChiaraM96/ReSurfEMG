@@ -70,7 +70,8 @@ def sampen(
     nolds (NOnLinear measures for Dynamical Systems).
     It computes the sample entropy of time sequence data.
 
-    Returns:
+    Returns
+    -------
     the sample entropy of the data (negative logarithm of ratio between
     similar template vectors of length emb_dim + 1 and emb_dim)
     [c_m, c_m1]:
@@ -193,7 +194,8 @@ def sampen_optimized(
     It computes the sample entropy of time sequence data.
     emb_dim has been set to 1 (not parameterized).
 
-    Returns:
+    Returns
+    -------
     the sample entropy of the data (negative logarithm of ratio between
     similar template vectors of length emb_dim + 1 and emb_dim)
     [c_m, c_m1]:
