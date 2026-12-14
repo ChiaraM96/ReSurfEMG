@@ -7,7 +7,7 @@ Provides ``PeaksSet``, which keeps a signal, its time axis and a table
 of peaks, and runs on/offset detection and peak quality tests on them.
 """
 
-from collections.abc import Sequence
+import warnings
 from typing import Any, Literal
 
 import numpy as np
@@ -27,33 +27,57 @@ def _check_array_like(var: Any, var_name: str) -> NDArray[Any]:  # noqa: ANN401
         var: The variable to check.
         var_name (str): The name of the variable for error messages.
     """
-    if isinstance(var, (Sequence, np.ndarray)) and not isinstance(
-        var, (str, bytes)
-    ):
-        return np.asarray(var)
-    msg = f"Invalid {var_name} type: '{type(var).__name__}'."
-    raise TypeError(msg)
+    if isinstance(var, (str, bytes)) or np.ndim(var) == 0:
+        msg = f"Invalid {var_name} type: '{type(var).__name__}'."
+        raise TypeError(msg)
+    arr = np.asarray(var)
+    if arr.ndim != 1:
+        msg = f"{var_name} must be 1-D, got shape {arr.shape}."
+        raise ValueError(msg)
+    return arr
+
+
+def _check_peak_idxs(
+    peak_idxs: ArrayLike | None, n_samples: int
+) -> NDArray[np.int_]:
+    if peak_idxs is None:
+        return np.array([], dtype=int)
+    arr = _check_array_like(peak_idxs, "peak_idxs")
+    if arr.size == 0:
+        return arr.astype(int)
+    if not np.issubdtype(arr.dtype, np.integer):
+        if np.issubdtype(arr.dtype, np.floating) and np.all(
+            arr == np.round(arr)
+        ):
+            arr = arr.astype(int)  # e.g. [10.0, 50.0]
+        else:
+            msg = "peak_idxs must be integer sample indices."
+            raise TypeError(msg)
+    if arr.min() < 0 or arr.max() >= n_samples:
+        msg = f"peak_idxs must lie in [0, {n_samples - 1}]."
+        raise ValueError(msg)
+    return arr
 
 
 def _update_dataframe(
-    dataframe_to_update: pd.DataFrame | None, new_dataframe: pd.DataFrame
+    dataframe_to_update: pd.DataFrame, new_dataframe: pd.DataFrame
 ) -> pd.DataFrame:
-    if dataframe_to_update is not None:
-        df_old = dataframe_to_update
-        pre_existing_keys = list(
-            set(new_dataframe.keys()) & set(df_old.keys())
+    if len(new_dataframe) != len(dataframe_to_update):
+        msg = (
+            f"Expected {len(dataframe_to_update)} rows, one per peak; "
+            f"got {len(new_dataframe)}."
         )
-        df_old = df_old.drop(columns=pre_existing_keys)
-        tests_df_merge = df_old.merge(
-            new_dataframe, left_index=True, right_index=True
-        )
-        if not dataframe_to_update["peak_idx"].equals(
-            tests_df_merge["peak_idx"]
-        ):
-            msg = "Mismatched 'peak_idx' between old and new dataframes."
-            raise ValueError(msg)
-        return tests_df_merge
-    return new_dataframe
+        raise ValueError(msg)
+    new_dataframe = new_dataframe.set_axis(dataframe_to_update.index)
+    if "peak_idx" in new_dataframe and not new_dataframe["peak_idx"].equals(
+        dataframe_to_update["peak_idx"]
+    ):
+        msg = "Mismatched 'peak_idx' between old and new dataframes."
+        raise ValueError(msg)
+    df_old = dataframe_to_update.drop(
+        columns=[c for c in new_dataframe if c in dataframe_to_update]
+    )
+    return df_old.join(new_dataframe)
 
 
 class PeaksSet:
@@ -102,6 +126,8 @@ class PeaksSet:
     TypeError
         If ``signal``, ``t_data`` or ``peak_idxs`` is not a NumPy array,
         list or tuple.
+    ValueError
+        If ``peak_idxs`` contains invalid sample indices.
     """
 
     def __init__(
@@ -117,9 +143,7 @@ class PeaksSet:
         self.t_data = _check_array_like(t_data, "t_data")
         self.signal = _check_array_like(signal, "signal")
 
-        if peak_idxs is None:
-            peak_idxs = np.array([])
-        peak_idxs = _check_array_like(peak_idxs, "peak_idxs")
+        peak_idxs = _check_peak_idxs(peak_idxs, len(self.signal))
 
         self.peak_df = pd.DataFrame(
             data=peak_idxs, columns=pd.Index(["peak_idx"])
@@ -229,7 +253,7 @@ class PeaksSet:
                 )
             case _:
                 msg = "Detection algorithm does not exist."
-                raise KeyError(msg)
+                raise ValueError(msg)
 
         self.peak_df["start_idx"] = start_idxs
         self.peak_df["end_idx"] = end_idxs
@@ -239,12 +263,22 @@ class PeaksSet:
         self.evaluate_validity(quality_outcomes_df)
 
     def update_test_outcomes(self, tests_df_new: pd.DataFrame) -> None:
+        """Deprecated alias for :meth:`update_test_values`."""  # noqa: D401
+        msg = (
+            "The method `update_test_outcomes` is deprecated;"
+            "use `update_test_values` instead."
+        )
+        warnings.warn(msg, DeprecationWarning)
+        self.update_test_values(tests_df_new)
+
+    def update_test_values(self, tests_df_new: pd.DataFrame) -> None:
         """Add or update quality test values in ``quality_values_df``.
 
         This function updates the test values, not the pass/fail outcomes;
         use :meth:`evaluate_validity` for those.
         Columns in ``tests_df_new`` replace columns with the same name;
-        other columns are added. Rows are matched by index.
+        other columns are added. Rows are matched by position: `tests_df_new`
+        must have one row per peak.
 
         Parameters
         ----------
