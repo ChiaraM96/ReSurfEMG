@@ -64,6 +64,9 @@ CHANNEL_TYPE: TypeAlias = (
     | None
 )
 
+REQUIRED_PARAMS = ["y_min", "a", "b", "c"]
+RES_ORDER = ["env", "clean", "filt", "raw"]
+
 
 class TimeSeries:
     """Store, process and plot a single-channel time series.
@@ -155,6 +158,13 @@ class TimeSeries:
         y_raw = np.asarray(y_raw, dtype=np.float64)
         fs = int(fs) if fs is not None else None
         y_raw = np.asarray(y_raw, dtype=np.float64)
+        if y_raw.ndim > 1:
+            msg = (
+                "Invalid y_raw dimensions: y_raw must be 1-D. ",
+                "Use `EmgDataGroup` or `VentilatorDataGroup` ",
+                "for multi-channel data.",
+            )
+            raise ValueError(msg)
 
         # Determine the number of samples and validate the input dimensions
         if fs is not None:
@@ -179,7 +189,7 @@ class TimeSeries:
                 raise ValueError(msg)
             t_data = np.array(t_data, dtype=np.float64)
             if fs is None:
-                fs = int(1 / (t_data[1:] - t_data[:-1]))
+                fs = round(1 / np.median(np.diff(t_data)))
         else:
             # At this point t_data is None and `fs` must be provided. Use an
             # explicit runtime check (raise) instead of `assert` so linters
@@ -409,19 +419,18 @@ class TimeSeries:
             if isinstance(self._y_data["raw"], np.ndarray)
             else (0,)
         )
-        res_order = ["env", "clean", "filt", "raw"]
         if signal_type == "env":
             if "env" in self._y_data:
                 y_data = self._y_data["env"]
             else:
                 msg = "No envelope defined for this signal."
                 raise KeyError(msg)
-        elif signal_type is None or signal_type in res_order:
+        elif signal_type is None or signal_type in RES_ORDER:
             # If the signal type is one of the resolution order, find the data
             # or its next best option
             search_signal_type = signal_type or "env"
-            start_idx = res_order.index(search_signal_type)
-            _res_order = res_order[start_idx:]
+            start_idx = RES_ORDER.index(search_signal_type)
+            _res_order = RES_ORDER[start_idx:]
             for idx, option in enumerate(_res_order):
                 if option in self._y_data:
                     y_data = self._y_data[option]
@@ -435,10 +444,10 @@ class TimeSeries:
                 raise KeyError(msg)
             if signal_type is not None and find_idx > 0:
                 msg = (
-                    f"Warning: No {signal_type} data available,",
-                    "using raw data instead.",
+                    f"No {signal_type} data available,"
+                    f"using {_res_order[find_idx]} data instead."
                 )
-                warnings.warn("\n".join(msg))
+                warnings.warn(msg, stacklevel=2)
         # If the signal type is not in the resolution order, find the data
         # or its next best option
         elif signal_type in self._y_data:
@@ -537,16 +546,8 @@ class TimeSeries:
             raise UserWarning(msg)
 
         if ecg_raw is None:
-            lp_cf = min(500.0, 0.95 * self.param["fs"] / 2)
-            ecg_raw = cast(
-                "np.ndarray",
-                filt.emg_bandpass_butter(
-                    self["raw"],
-                    high_pass=1,
-                    low_pass=lp_cf,
-                    fs_emg=self.param["fs"],
-                ),
-            )
+            ecg_raw = cast("NDArray[np.float64]", self["raw"])
+            bp_filter = True
 
         ecg_peak_idxs = ecg_rm.detect_ecg_peaks(
             ecg_raw=ecg_raw,
@@ -613,7 +614,7 @@ class TimeSeries:
                 "instead: signal_io = (`input_name`, `output_name`)."
             )
             warnings.warn(msg, FutureWarning)
-            signal_io = (str(kwargs.get("signal_type", "env")), "filt")
+            signal_io = (str(kwargs.get("signal_type", "env")), "clean")
 
         if any(
             key in kwargs
@@ -644,7 +645,7 @@ class TimeSeries:
                     name=ecg_peakset_name,
                 )
             else:
-                if ecg_peakset_name not in self.peaks and not overwrite:
+                if ecg_peakset_name in self.peaks and not overwrite:
                     msg = "ECG peaks already detected. Use overwrite=True"
                     raise UserWarning(msg)
 
@@ -731,7 +732,7 @@ class TimeSeries:
                 msg,
                 FutureWarning,
             )
-            signal_io = (str(kwargs.get("signal_type", "env")), "filt")
+            signal_io = (str(kwargs.get("signal_type", "env")), "clean")
 
         if any(
             key in kwargs
@@ -762,7 +763,7 @@ class TimeSeries:
                     name=ecg_peakset_name,
                 )
             else:
-                if ecg_peakset_name not in self.peaks and not overwrite:
+                if ecg_peakset_name in self.peaks and not overwrite:
                     msg = "ECG peaks already detected. Use overwrite=True"
                     raise UserWarning(msg)
                 ecg_raw = kwargs.get(
@@ -781,7 +782,7 @@ class TimeSeries:
             )
             raise KeyError(msg)
         y_data = self.signal_type_data(signal_type=signal_io[0])
-        ecg_peak_idxs = self.peaks["ecg"]["peak_idx"]
+        ecg_peak_idxs = self.peaks[ecg_peakset_name]["peak_idx"]
 
         fs = self.param.get("fs")
         if fs is None:
@@ -1083,7 +1084,7 @@ class TimeSeries:
                 f"Baseline ({signal_io[1]}) not yet defined. "
                 "Peak detection relative to zero."
             )
-            warnings.warn(msg)
+            warnings.warn(msg, stacklevel=2)
 
         min_peak_distance_s = int(kwargs.get("min_peak_distance_s", 1))
         subtract_baseline = kwargs.get("subtract_baseline", False)
@@ -1255,7 +1256,7 @@ class TimeSeries:
                 "Baseline is not yet defined. Calculating the time product "
                 "with reference to 0."
             )
-            warnings.warn(msg)
+            warnings.warn(msg, stacklevel=2)
             baseline = np.zeros(peak_set.signal.shape)
         else:
             baseline = np.asarray(self[signal_io[0]])
@@ -1747,7 +1748,7 @@ class TimeSeries:
     def plot_curve_fits(
         self,
         peak_set_name: str,
-        axes: Axes | NDArray[np.object_] | None,
+        axes: Axes | NDArray[np.object_] | None = None,
         valid_only: bool = False,
         colors: list[str] | None = None,
         **kwargs,
@@ -1761,8 +1762,9 @@ class TimeSeries:
         ----------
         peak_set_name : str
             Name of the PeaksSet.
-        axes : Axes | NDArray[np.object_]
-            One Axes, or one Axes per peak.
+        axes : Axes | NDArray[np.object_] | None, optional
+            One Axes, or one Axes per peak. If no axes are provided, a new
+            figure is created with one Axes per peak.
         valid_only : bool, optional
             If True, plot only peaks marked valid. Default is False.
         colors : list[str] | None, optional
@@ -1779,11 +1781,9 @@ class TimeSeries:
         """
         peak_set = self._check_peak_set(self.peaks.get(peak_set_name))
 
-        axes = np.asarray(np.atleast_1d(cast("Any", axes)), dtype=object)
-        required_params = ["y_min", "a", "b", "c"]
         missing_params = [
             param
-            for param in required_params
+            for param in REQUIRED_PARAMS
             if f"bell_{param}" not in peak_set.peak_df.columns
         ]
         if missing_params:
@@ -1791,32 +1791,33 @@ class TimeSeries:
                 f"Missing parameters in PeaksSet: {', '.join(missing_params)}"
             )
             raise KeyError(msg)
-        idx_to_plot = kwargs.get("idx_to_plot", list(range(len(peak_set))))
-        plot_peak_df = (
+
+        filtered_df = (
             peak_set.peak_df.loc[peak_set.peak_df["valid"]]
             if valid_only and "valid" in peak_set.peak_df.columns
             else peak_set.peak_df
-        ).iloc[idx_to_plot]
+        )
+        idx_to_plot = kwargs.get("idx_to_plot", list(range(len(filtered_df))))
+        plot_peak_df = filtered_df.iloc[idx_to_plot]
+
+        if plot_peak_df.empty:
+            msg = "No peaks to plot after filtering."
+            warnings.warn(msg, stacklevel=2)
+            return
+
         color = (
             colors[0] if isinstance(colors, list) and colors else "tab:green"
         )
 
-        for axis, (_, row) in zip(axes, plot_peak_df.iterrows(), strict=True):
-            y_bell = mo.bell_curve(
-                peak_set.t_data[row.start_idx : row.end_idx],
-                a=row.bell_a,
-                b=row.bell_b,
-                c=row.bell_c,
+        if axes is None:
+            _, axes = plt.subplots(
+                nrows=1, ncols=len(plot_peak_df), sharey=True
             )
-            axis.plot(
-                peak_set.t_data[row.start_idx : row.end_idx],
-                row.bell_y_min + y_bell,
-                color=color,
-            )
+        axes = np.asarray(np.atleast_1d(cast("Any", axes)), dtype=object)
 
         if len(axes) > 1:
-            for _, (axis, (_, row)) in enumerate(
-                zip(axes, plot_peak_df.iterrows(), strict=True)
+            for axis, (_, row) in zip(
+                axes, plot_peak_df.iterrows(), strict=True
             ):
                 y_bell = mo.bell_curve(
                     peak_set.t_data[row.start_idx : row.end_idx],
@@ -1846,7 +1847,7 @@ class TimeSeries:
     def plot_aub(
         self,
         peak_set_name: str,
-        axes: Axes | np.ndarray | None,
+        axes: Axes | NDArray[np.object_] | None = None,
         signal_io: tuple[str, ...] | None = None,
         valid_only: bool = False,
         colors: list[str] | None = None,
@@ -1862,8 +1863,9 @@ class TimeSeries:
         ----------
         peak_set_name : str
             Name of the PeaksSet.
-        axes : Axes | NDArray[np.object_]
-            One Axes, or one Axes per peak.
+        axes : Axes | NDArray[np.object_] | None, optional
+            One Axes, or one Axes per peak. If no axes are provided, a new
+            figure is created with one Axes per peak.
         signal_io : tuple[str | None, ...] | None, optional
             First element: name of the signal the vertical lines start
             from; None uses the PeaksSet signal. Required unless the
@@ -1899,8 +1901,6 @@ class TimeSeries:
             raise ValueError(msg)
         peak_set = self._check_peak_set(self.peaks.get(peak_set_name))
 
-        axes = np.asarray(np.atleast_1d(cast("Any", axes)))
-
         if "aub_y_ref" not in peak_set.peak_df.columns:
             msg = (
                 "aub_y_ref not included in PeaksSet: the area under the "
@@ -1913,13 +1913,23 @@ class TimeSeries:
             if signal_io[0] is None
             else self.signal_type_data(signal_type=signal_io[0])
         )
-        idx_to_plot = kwargs.get("idx_to_plot", list(range(len(peak_set))))
-
-        plot_peak_df = (
+        filtered_df = (
             peak_set.peak_df.loc[peak_set.peak_df["valid"]]
             if valid_only and "valid" in peak_set.peak_df.columns
             else peak_set.peak_df
-        ).iloc[idx_to_plot]
+        )
+        idx_to_plot = kwargs.get("idx_to_plot", list(range(len(filtered_df))))
+        plot_peak_df = filtered_df.iloc[idx_to_plot]
+        if plot_peak_df.empty:
+            msg = "No peaks to plot after filtering."
+            warnings.warn(msg, stacklevel=2)
+            return
+
+        if axes is None:
+            _, axes = plt.subplots(
+                nrows=1, ncols=len(plot_peak_df), sharey=True
+            )
+        axes = np.asarray(np.atleast_1d(cast("Any", axes)), dtype=object)
 
         color = (
             colors
@@ -1930,8 +1940,8 @@ class TimeSeries:
         )
 
         if len(axes) > 1:
-            for _, (axis, (_, row)) in enumerate(
-                zip(axes, plot_peak_df.iterrows(), strict=True)
+            for axis, (_, row) in zip(
+                axes, plot_peak_df.iterrows(), strict=True
             ):
                 axis.plot(
                     peak_set.t_data[[row.start_idx, row.end_idx]],
@@ -2334,7 +2344,7 @@ class TimeSeriesGroup:
                 msg = "Invalid time data dimensions"
                 raise ValueError(msg)
             if fs is None:
-                fs = int(1 / (t_arr[1:] - t_arr[:-1]))
+                fs = round(1 / np.median(np.diff(t_data)))
             return t_arr, fs
         if fs is None:
             msg = "Sampling rate (fs) must be provided when t_data is None."
@@ -3022,9 +3032,23 @@ class EmgDataGroup(TimeSeriesGroup):
             If the label is not found.
         """
         if isinstance(ecg_idx, int):
+            if not (0 <= ecg_idx < len(self.channels)):
+                msg = f"ecg_idx {ecg_idx} is out of bounds."
+                raise ValueError(msg)
             self.ecg_idx = ecg_idx
         elif isinstance(ecg_idx, str):
-            self.ecg_idx = self.labels.index(ecg_idx)
+            labels_lc = [label.lower() for label in self.labels]
+            try:
+                self.ecg_idx = labels_lc.index(ecg_idx.lower())
+            except ValueError:
+                msg = (
+                    f"No channel labelled {ecg_idx!r}. "
+                    f"Available: {self.labels}"
+                )
+                raise ValueError(msg) from None
+        else:
+            msg = "ecg_idx must be an int or str"
+            raise TypeError(msg, stacklevel=2)
 
     def _check_ecg_future_warning(
         self, channel_idxs: list[int] | np.ndarray | None, kwargs: dict
@@ -3038,39 +3062,52 @@ class EmgDataGroup(TimeSeriesGroup):
         Parameters
         ----------
         channel_idxs : list[int] | np.ndarray | None
-            Selected channel indices.
+            Selected channel indices. When None, all channels are selected.
         kwargs : dict
             Keyword arguments of the ECG removal method.
         """
-        if all(
-            kwargs.get("ecg_peakset_name", "ecg") not in channel.peaks
-            for channel in self.channels
-        ) or any(
+        ecg_peakset_name = kwargs.get("ecg_peakset_name", "ecg")
+        channel_idxs = self._check_channel_idxs(channel_idxs)
+        missing = [
+            idx
+            for idx in channel_idxs
+            if ecg_peakset_name not in self.channels[idx].peaks
+        ]
+        deprecated_used = any(
             key in kwargs
             for key in ["ecg_peak_idxs", "ecg_raw", "bp_filter", "overwrite"]
-        ):
+        )
+        if missing or deprecated_used:
             msg = (
                 'The kwargs "ecg_peak_idxs", "ecg_raw", "bp_filter" and '
                 '"overwrite" will be removed from the gating and wavelet '
                 "denoising methods in a future version of ReSurfEMG."
             )
-            warnings.warn(
-                msg,
-                FutureWarning,
-            )
-            ecg_kwargs = {
-                "channel_idxs": channel_idxs,
-                "overwrite": kwargs.pop("overwrite", False),
-            }
+            warnings.warn(msg, FutureWarning, stacklevel=4)
+            overwrite = kwargs.pop("overwrite", False)
+            ecg_raw = kwargs.pop("ecg_raw", None)
             if "ecg_peak_idxs" in kwargs:
-                ecg_kwargs["ecg_peak_idxs"] = kwargs.pop("ecg_peak_idxs")
-                self._run_wrapper("set_peaks", **ecg_kwargs)
+                peak_idxs = kwargs.pop("ecg_peak_idxs")
+                kwargs.pop("bp_filter", None)
+                for idx in channel_idxs:
+                    channel = self.channels[idx]
+                    channel.set_peaks(
+                        peak_idxs=peak_idxs,
+                        signal=ecg_raw
+                        if ecg_raw is not None
+                        else channel["raw"],
+                        peak_set_name=ecg_peakset_name,
+                        overwrite=overwrite,
+                    )
             else:
-                ecg_kwargs = {
-                    "ecg_raw": kwargs.pop("ecg_raw", None),
-                    "bp_filter": kwargs.pop("bp_filter", True),
-                }
-                self._run_wrapper("get_ecg_peaks", **ecg_kwargs)
+                self._run_wrapper(
+                    "get_ecg_peaks",
+                    channel_idxs=channel_idxs if deprecated_used else missing,
+                    ecg_raw=ecg_raw,
+                    bp_filter=kwargs.pop("bp_filter", True),
+                    overwrite=overwrite,
+                    name=ecg_peakset_name,
+                )
 
     def _resolve_ecg_source(self, kwargs: dict) -> dict:
         """Choose the ECG source for peak detection.
@@ -3233,12 +3270,14 @@ class VentilatorDataGroup(TimeSeriesGroup):
         ValueError
             If the pressure or volume channel is not defined.
         """
-        pressure_idx = pressure_idx or self.p_vent_idx
+        pressure_idx = (
+            pressure_idx if pressure_idx is not None else self.p_vent_idx
+        )
         if pressure_idx is None:
             msg = "pressure_idx and self.p_vent_idx not defined"
             raise ValueError(msg)
 
-        volume_idx = volume_idx or self.v_vent_idx
+        volume_idx = volume_idx if volume_idx is not None else self.v_vent_idx
         if volume_idx is None:
             msg = "volume_idx and self.v_vent_idx not defined"
             raise ValueError(msg)
@@ -3281,21 +3320,22 @@ class VentilatorDataGroup(TimeSeriesGroup):
         ValueError
             If the pressure channel or PEEP is not defined.
         """
-        pressure_idx = pressure_idx or self.p_vent_idx
+        pressure_idx = (
+            pressure_idx if pressure_idx is not None else self.p_vent_idx
+        )
         if pressure_idx is None:
             msg = "pressure_idx and self.p_vent_idx are not defined."
             raise ValueError(msg)
-
-        kwargs["p_vent"] = self.channels[pressure_idx]["raw"]
-        kwargs["fs"] = self.param["fs"]
-
-        kwargs["peep"] = peep or self.peep
+        kwargs.setdefault("start_idx", 0)
+        kwargs.setdefault("p_vent", self.channels[pressure_idx]["raw"])
+        kwargs.setdefault("fs", self.param["fs"])
+        kwargs.setdefault("peep", peep or self.peep)
         if kwargs["peep"] is None:
             msg = "PEEP is not defined."
             raise ValueError(msg)
 
         peak_idxs = evt.find_occluded_breaths(**kwargs)
-        peak_idxs = peak_idxs + kwargs["start_idx"]
+        peak_idxs = peak_idxs + kwargs.get("start_idx", 0)
         self.channels[pressure_idx].set_peaks(
             signal=cast("np.ndarray", self.channels[pressure_idx]["raw"]),
             peak_idxs=peak_idxs,
@@ -3343,7 +3383,13 @@ class VentilatorDataGroup(TimeSeriesGroup):
         channel_key_i = (
             channel_io[0]
             if channel_io is not None and channel_io[0] is not None
-            else (self.v_vent_idx or self.p_vent_idx or 0)
+            else (
+                self.v_vent_idx
+                if self.v_vent_idx is not None
+                else self.p_vent_idx
+                if self.p_vent_idx is not None
+                else 0
+            )
         )
         if not isinstance(channel_key_i, (int, str)):
             msg = "channel_io[0] must be int or str"

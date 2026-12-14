@@ -320,7 +320,6 @@ class TestTimeSeriesGroup(unittest.TestCase):
         np.testing.assert_array_equal(
             [
                 len_last_peak,
-                len_last_peak,
                 2,
                 2,
                 2,

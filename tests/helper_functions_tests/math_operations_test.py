@@ -188,7 +188,7 @@ class TestIntersections:
         assert mo.intersections([R(0, 1)], []) == []
 
     def test_touching_ranges_terminate(self):
-        assert _intersections_terminates([R(5, 9)], [R(0, 5)])
+        assert _intersections_terminates([R(5, 9)], [R(0, 5)], 10)
 
 
 class TestRawOverlapPercent:

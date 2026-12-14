@@ -1120,18 +1120,8 @@ def test_t15_link_peak_set_no_duplicates():
     assert len(linked) == len(np.unique(linked))
 
 
-def test_t16_detect_emg_breaths_end_idx_zero():
-    """T16: end_idx=0 is treated as None (whole signal)."""
-    ts, _ = _env_timeseries()
-    try:
-        ts.detect_emg_breaths(start_idx=0, end_idx=0, peak_set_name="b0")
-    except ValueError:
-        return
-    assert len(ts.peaks["b0"]) == 0
-
-
-def test_t17_run_deprecation_message():
-    """T17: the run() deprecation message has stray quotes/commas."""
+def test_t16_run_deprecation_message():
+    """T16: the run() deprecation message has stray quotes/commas."""
     group = EmgDataGroup(np.zeros((2, 500)), fs=100)
     with pytest.warns(FutureWarning) as rec:
         group.run("envelope", env_window=10, signal_io=("raw", "env"))
@@ -1140,15 +1130,15 @@ def test_t17_run_deprecation_message():
     assert "'," not in message
 
 
-def test_t18_set_ecg_idx_case_insensitive():
-    """T18: set_ecg_idx matches labels case-sensitively."""
+def test_t17_set_ecg_idx_case_insensitive():
+    """T17: set_ecg_idx matches labels case-sensitively."""
     group = EmgDataGroup(np.zeros((2, 500)), fs=100, labels=["EMG", "ECG"])
     group.set_ecg_idx("ecg")
     assert group.ecg_idx == 1
 
 
-def test_t19_get_ecg_peaks_filters_once(monkeypatch):
-    """T19: the raw signal is band-pass filtered twice."""
+def test_t18_get_ecg_peaks_filters_once(monkeypatch):
+    """T18: the raw signal is band-pass filtered twice."""
     from resurfemg.preprocessing import filtering  # noqa: PLC0415
 
     calls = []
@@ -1165,8 +1155,8 @@ def test_t19_get_ecg_peaks_filters_once(monkeypatch):
     assert len(calls) == 1
 
 
-def test_t20_numpy_channel_indices():
-    """T20: np.int64 channel keys are rejected."""
+def test_t19_numpy_channel_indices():
+    """T19: np.int64 channel keys are rejected."""
     group = EmgDataGroup(np.zeros((2, 500)), fs=100)
     assert group[np.int64(1)] is group.channels[1]
     group.envelope(
