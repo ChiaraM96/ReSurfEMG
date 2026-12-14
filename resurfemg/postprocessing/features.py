@@ -42,8 +42,7 @@ def time_to_peak(
     abs_times : NDArray[np.int_]
         Samples from start to peak.
     percent_times : NDArray[np.float64]
-        Time to peak as a fraction (0-1) of the breath duration,
-        despite the name.
+        Time to peak as a fraction (0-1) of the breath duration.
     """
     start_idxs = np.asarray(start_idxs, dtype=int)
     end_idxs = np.asarray(end_idxs, dtype=int)
@@ -248,7 +247,7 @@ def area_under_baseline(
         End index (inclusive) of each breath.
     aub_window_s : int
         Samples before and after each peak to search for the reference
-        level, despite the name.
+        level.
     baseline : ArrayLike | None
         Baseline of ``signal``, same length. None is treated as a zero
         baseline.

@@ -191,7 +191,7 @@ class PeaksSet:
             Sampling rate in Hz. Required for ``"slope_extrapolation"``.
         slope_window_s : int | None, optional
             Window for the slope fit, used by ``"slope_extrapolation"``.
-            Defaults to ``fs // 5``, i.e. 0.2 s expressed in samples.
+            Defaults to ``fs // 5``, i.e. the number of samples for 0.2 s.
 
         Raises
         ------
@@ -233,7 +233,6 @@ class PeaksSet:
 
         self.peak_df["start_idx"] = start_idxs
         self.peak_df["end_idx"] = end_idxs
-        self.peak_df["valid"] = valid_list
         quality_outcomes_df = self.quality_outcomes_df
         quality_outcomes_df["baseline_detection"] = valid_list
 
@@ -242,8 +241,8 @@ class PeaksSet:
     def update_test_outcomes(self, tests_df_new: pd.DataFrame) -> None:
         """Add or update quality test values in ``quality_values_df``.
 
-        Despite the name, this updates the test values, not the
-        pass/fail outcomes; use :meth:`evaluate_validity` for those.
+        This function updates the test values, not the pass/fail outcomes;
+        use :meth:`evaluate_validity` for those.
         Columns in ``tests_df_new`` replace columns with the same name;
         other columns are added. Rows are matched by index.
 

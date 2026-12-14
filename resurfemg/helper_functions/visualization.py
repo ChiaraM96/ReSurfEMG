@@ -64,9 +64,9 @@ def show_power_spectrum(
     """Plot the power spectrum of a signal from its Fourier transform.
 
     Computes the squared magnitude of the FFT, plots the frequencies
-    from 0 to ``t_window_s`` Hz and calls :func:`matplotlib.pyplot.show`.
-    The values are not scaled to a power spectral density, although the
-    y-axis is labelled as one.
+    from in the first t_window_s samples of the provided signal,
+    and calls :func:`matplotlib.pyplot.show`.
+    Note: the values are not scaled to a power spectral density.
 
     Parameters
     ----------
@@ -75,7 +75,7 @@ def show_power_spectrum(
     fs_emg : int
         Sampling rate in Hz.
     t_window_s : int
-        Highest frequency to plot, in Hz, despite the name.
+        The end of window over which values will be plotted.
     axis_spec : int, optional
         1 for a logarithmic y-axis, 0 for a linear one. Default is 1.
     signal_unit : str, optional
@@ -130,7 +130,7 @@ def show_psd_welch(
     fs_emg : int
         Sampling rate in Hz.
     t_window_s : int
-        Segment length in samples, despite the name.
+        Segment length in samples.
     axis_spec : int, optional
         1 for a logarithmic y-axis, 0 for a linear one. Default is 1.
     signal_unit : str, optional

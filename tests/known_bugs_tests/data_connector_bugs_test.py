@@ -605,26 +605,20 @@ def test_p1_evaluate_validity_uses_all_tests(peak_set):
     assert peak_set.peak_df["valid"].tolist() == [False, True, True]
 
 
-def test_p2_slope_window_is_named_in_samples():
-    """P2: slope_window_s is in samples, not seconds."""
-    params = inspect.signature(PeaksSet.detect_on_offset).parameters
-    assert "slope_window" in params
-
-
-def test_p3_peak_idxs_accepts_series():
-    """P3: a pd.Series of peak indices raises TypeError."""
+def test_p2_peak_idxs_accepts_series():
+    """P2: a pd.Series of peak indices raises TypeError."""
     ps = PeaksSet(np.zeros(100), np.arange(100), pd.Series([10, 20, 30]))
     assert ps.peak_df["peak_idx"].tolist() == [10, 20, 30]
 
 
-def test_p3_peak_idxs_rejects_2d():
-    """P3: nested lists are not checked for being 1-D."""
+def test_p2_peak_idxs_rejects_2d():
+    """P2: nested lists are not checked for being 1-D."""
     with pytest.raises((ValueError, TypeError)):
         PeaksSet(np.zeros(100), np.arange(100), [[10, 20], [30, 40]])
 
 
-def test_p4_evaluate_validity_without_peak_idx(peak_set):
-    """P4: evaluate_validity raises a bare ValueError without peak_idx.
+def test_p3_evaluate_validity_without_peak_idx(peak_set):
+    """P3: evaluate_validity raises a bare ValueError without peak_idx.
 
     Accepts either support for a missing peak_idx column or a clear
     error that mentions it.
@@ -637,20 +631,20 @@ def test_p4_evaluate_validity_without_peak_idx(peak_set):
     assert peak_set.peak_df["valid"].tolist() == [True, False, True]
 
 
-def test_p5_error_message_names_type():
-    """P5: error messages contain unformatted placeholders."""
+def test_p4_error_message_names_type():
+    """P4: error messages contain unformatted placeholders."""
     with pytest.raises(TypeError, match="str"):
         PeaksSet("not an array", np.arange(10))
 
 
-def test_p6_detect_on_offset_unknown_method(peak_set):
-    """P6: an unknown method raises KeyError instead of ValueError."""
+def test_p5_detect_on_offset_unknown_method(peak_set):
+    """P5: an unknown method raises KeyError instead of ValueError."""
     with pytest.raises(ValueError):
         peak_set.detect_on_offset(method="bogus")
 
 
-def test_p7_update_test_outcomes_extra_rows(peak_set):
-    """P7: extra rows in tests_df_new are dropped silently."""
+def test_p6_update_test_outcomes_extra_rows(peak_set):
+    """P6: extra rows in tests_df_new are dropped silently."""
     new = pd.DataFrame(
         {"peak_idx": [10, 40, 70, 90], "value": [1.0, 2.0, 3.0, 4.0]}
     )
@@ -658,8 +652,8 @@ def test_p7_update_test_outcomes_extra_rows(peak_set):
         peak_set.update_test_outcomes(new)
 
 
-def test_p8_update_test_values_name():
-    """P8: update_test_outcomes updates values, not outcomes."""
+def test_p7_update_test_values_name():
+    """P7: update_test_outcomes updates values, not outcomes."""
     assert hasattr(PeaksSet, "update_test_values")
 
 

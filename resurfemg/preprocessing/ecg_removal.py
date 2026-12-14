@@ -48,7 +48,7 @@ def detect_ecg_peaks(
         Minimum peak height, as a fraction of the range between the 1st
         and 99th percentile of the envelope. Default is 0.4.
     peak_width_s : int | None, optional
-        Minimum peak width in samples, despite the name. Default is
+        Minimum peak width in samples. Default is
         None, which uses ``fs // 1000`` (about 1 ms).
     peak_distance : int | None, optional
         Minimum distance between peaks in samples. Default is None,

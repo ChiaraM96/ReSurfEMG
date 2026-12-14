@@ -220,7 +220,7 @@ def percentage_under_baseline(
         Baseline of ``signal``, same length.
     aub_window_s : int | None, optional
         Samples before and after each peak to search for the reference
-        level, despite the name. Default is None, which uses
+        level. Default is None, which uses
         ``5 * fs``.
     ref_signal : ArrayLike | None, optional
         Signal in which to search for the reference level. Default is
@@ -434,8 +434,8 @@ def evaluate_bell_curve_error(
         Time product per peak, e.g. from
         :func:`resurfemg.postprocessing.features.time_product`.
     bell_window_s : int | None, optional
-        Samples before and after each peak to search for the minimum,
-        despite the name. Default is None, which uses ``5 * fs``.
+        Samples before and after each peak to search for the minimum.
+        Default is None, which uses ``5 * fs``.
     bell_threshold : float, optional
         Maximum bell error, in percent of the time product, for a valid
         peak. Default is 40.

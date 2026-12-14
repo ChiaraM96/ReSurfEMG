@@ -406,9 +406,9 @@ def _has_header(file_path: PATH_LIKE, nrows: int = 20) -> bool:
 def _is_column_oriented(file_path: PATH_LIKE, nrows: int = 20) -> bool:
     """Guess whether a CSV file is column-oriented.
 
-    Despite the name, this returns True for column-oriented files (one
-    sample per line) and False for row-oriented files (one channel per
-    line). A line is counted as long if it has more characters than the
+    Returns True for column-oriented files (one sample per line) and False for
+    row-oriented files (one channel per line).
+    A line is counted as long if it has more characters than the
     file has lines. The file is considered row-oriented if more than
     ``nrows // 2`` of the first lines are long, or if every line is.
 

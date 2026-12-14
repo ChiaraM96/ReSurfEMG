@@ -53,10 +53,10 @@ def find_occluded_breaths(
         Fraction of the largest dip below PEEP that a dip must reach.
         Default is 0.8.
     min_width_s : int | None, optional
-        Minimum dip width in samples, despite the name. Default is
+        Minimum dip width in samples. Default is
         None, which uses ``int(0.1 * fs)``.
     distance_s : int | None, optional
-        Minimum distance between dips in samples, despite the name.
+        Minimum distance between dips in samples.
         Default is None, which uses ``int(0.5 * fs)``.
 
     Returns
@@ -248,7 +248,7 @@ def onoffpeak_slope_extrapolation(  # noqa: PLR0912
     peak_idxs : ArrayLike
         Sample indices of the peaks, in ascending order.
     slope_window_s : int
-        Half-width in samples, despite the name, of the window in which
+        Half-width in samples, of the window in which
         a slope must be the steepest to count as a local extremum.
 
     Returns
@@ -394,7 +394,7 @@ def detect_ventilator_breath(
     end_idx : int
         End of the search window (exclusive).
     width_s : int
-        Minimum peak width in samples, despite the name.
+        Minimum peak width in samples.
     threshold : float | None, optional
         Minimum peak height in the first pass. Default is None, which
         uses 0.25 times the 90th percentile of the window.
@@ -475,9 +475,9 @@ def detect_emg_breaths(
     prominence_factor : float, optional
         Scales the minimum prominence, see above. Default is 0.5.
     min_peak_width_s : int, optional
-        Minimum peak width in samples, despite the name. Default is 1.
+        Minimum peak width in samples. Default is 1.
     min_peak_distance_s : int, optional
-        Minimum distance between peaks in samples, despite the name.
+        Minimum distance between peaks in samples.
         Default is 1.
     subtract_baseline : bool, optional
         If True, peaks are detected on ``emg_env - emg_baseline`` instead of

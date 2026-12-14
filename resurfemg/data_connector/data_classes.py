@@ -1059,7 +1059,7 @@ class TimeSeries:
             ``("env", "baseline")``.
         **kwargs
             ``min_peak_distance_s`` (int): minimum distance between breaths
-            in samples, despite the name. Default is 1; 0 uses
+            in samples. Default is 1; 0 uses
             ``int(fs * 40 / 60)`` (0.67 s). ``subtract_baseline`` (bool):
             if True, detect peaks on the envelope minus the baseline.
             Default is False.
