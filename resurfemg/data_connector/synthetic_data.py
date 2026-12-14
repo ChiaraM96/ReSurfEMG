@@ -9,8 +9,11 @@ pressure, flow and volume under pressure support with occlusion
 manoeuvres.
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
+from numpy.random import Generator
 from numpy.typing import ArrayLike, NDArray
 from scipy import signal
 
@@ -37,9 +40,6 @@ DEFAULT_VENT_STATUS = {
 }
 
 F_HIGH = 0.05  # Hz
-
-
-rng = np.random.default_rng()
 
 
 def respiratory_pattern_generator(
@@ -77,6 +77,14 @@ def respiratory_pattern_generator(
     -------
     NDArray[np.float64]
         Pattern of 0s and 1s with ``int(t_end * fs)`` samples.
+
+    Raises
+    ------
+    ValueError
+        If any occlusion time is beyond ``t_end``.
+    UserWarning
+        If any occlusion starts less than one respiratory cycle before
+        ``t_end``.
     """
     ie_fraction = ie_ratio / (ie_ratio + 1)
     if t_p_occs is None:
@@ -84,13 +92,19 @@ def respiratory_pattern_generator(
     else:
         t_occs = np.floor(np.array(t_p_occs) * rr / 60) * 60 / rr
 
-    for t_occ in t_occs:
-        if t_end < (t_occ + 60 / rr):
-            print(
-                "t="
-                + str(t_occ)
-                + ":t_occ"
-                + "should be at least a full respiratory cycle from t_end."
+    cycle_s = 60 / rr
+
+    for t_req, t_occ in zip(
+        np.atleast_1d(t_p_occs or []), t_occs, strict=True
+    ):
+        if t_occ >= t_end:
+            msg = f"Occlusion at t={t_req} s is beyond t_end={t_end} s."
+            raise ValueError(msg)
+        if t_occ + cycle_s > t_end:
+            warnings.warn(
+                f"Occlusion at t={t_req} s starts less than one respiratory "
+                f"cycle ({cycle_s:.2f} s) before t_end; it will be truncated.",
+                stacklevel=2,
             )
     # time axis
     t_emg = np.array([i / fs for i in range(int(t_end * fs))])
@@ -206,6 +220,8 @@ def simulate_ventilator_data(
     p_mus: ArrayLike,
     fs_vent: int = 100,
     t_occ_bool: ArrayLike | None = None,
+    noise_amp: float = 0.0,
+    rng: int | Generator | None = None,
     **kwargs,
 ) -> NDArray[np.float64]:
     """Simulate pressure-support ventilation with occlusion manoeuvres.
@@ -232,6 +248,12 @@ def simulate_ventilator_data(
     t_occ_bool : ArrayLike | None, optional
         Boolean array, same length as ``p_mus``, True during occlusion
         manoeuvres. Default is None, no occlusions.
+    noise_amp : float, optional
+        Coefficient for the airway pressure noise. Default is 0.0 (no noise).
+    rng : int | numpy.random.Generator | None, optional
+        Seed or generator for the random components. Default is None,
+        fresh randomness on every call.
+
     **kwargs
         Override lung mechanics or ventilator settings:
 
@@ -259,19 +281,17 @@ def simulate_ventilator_data(
         If an unknown keyword argument is given (raised as an
         exception).
     """
+    p_mus = np.asarray(p_mus, dtype=np.float64)
+    rng = np.random.default_rng(rng)
 
     def _simulate_airway_pressure() -> NDArray[np.float64]:
         # Simulate up- and downslope dynamics of airway pressure
 
-        return (
-            0
-            * pd.Series(rng.normal(0, 2, size=(len(p_mus),)))
-            .rolling(fs_vent, min_periods=1, center=True)
-            .mean()
-            .to_numpy(dtype=np.float64)
+        return noise_amp * pd.Series(
+            rng.normal(0, 2, size=(len(p_mus),))
+        ).rolling(fs_vent, min_periods=1, center=True).mean().to_numpy(
+            dtype=np.float64
         )
-
-    p_mus = np.asarray(p_mus, dtype=np.float64)
 
     if t_occ_bool is None:
         t_occ_bool = np.zeros(p_mus.shape, dtype=bool)
@@ -310,7 +330,8 @@ def simulate_ventilator_data(
             vent_status = DEFAULT_VENT_STATUS.copy()
 
             # Occlusion pressure results into negative airway pressure:
-            dp_step = -np.mean(p_mus[i - int(fs_vent / 2) : int(i - 1)]) - dp_prev
+            window = p_mus[max(0, i - fs_vent // 2) : i]
+            dp_step = -np.mean(window) - dp_prev
             p_dp[i] = dp_prev + dp_step / (vent_settings["tau_dp_up"])
             # During occlusion manoeuvre: flow and volume are zero
             flow[i] = 0
@@ -340,6 +361,7 @@ def simulate_emg(
     emg_amp: float = 5,
     drift_amp: float = 100,
     noise_amp: float = 2,
+    rng: int | Generator | None = None,
 ) -> NDArray[np.float64]:
     """Simulate a raw surface respiratory EMG without ECG.
 
@@ -361,25 +383,35 @@ def simulate_emg(
         Approximate RMS of the drift, in uV. Default is 100.
     noise_amp : float, optional
         Approximate RMS of the baseline noise, in uV. Default is 2.
+    rng : int | numpy.random.Generator | None, optional
+        Seed or generator for the random components. Default is None,
+        fresh randomness on every call.
 
     Returns
     -------
     NDArray[np.float64]
         Synthetic EMG, same length as ``muscle_activation``.
     """
+    rng = np.random.default_rng(rng)
     muscle_activation = np.asarray(muscle_activation, dtype=np.float64)
 
     n_samp = len(muscle_activation)
     # make respiratory EMG component
-    part_emg = muscle_activation * rng.normal(0, 2, size=(n_samp,))
+    part_emg = muscle_activation * rng.normal(0, emg_amp, size=(n_samp,))
 
     # make noise and drift components
-    part_noise = rng.normal(0, 2 * noise_amp, size=(n_samp,))
+    part_noise = rng.normal(0, noise_amp, size=(n_samp,))
     part_drift = np.zeros((n_samp,))
 
-    white_noise = rng.normal(0, drift_amp, size=(n_samp + int(1 / F_HIGH) * fs_emg,))
-    part_drift_tmp = filt.emg_lowpass_butter(white_noise, F_HIGH, fs_emg, order=3)
-    part_drift = part_drift_tmp[int(1 / F_HIGH) * fs_emg :] / F_HIGH
+    n_warmup = int(1 / F_HIGH) * fs_emg
+
+    white_noise = rng.normal(0, 1, size=n_samp + n_warmup)
+    part_drift = filt.emg_lowpass_butter(white_noise, F_HIGH, fs_emg, order=3)[
+        n_warmup:
+    ]
+    drift_rms = np.sqrt(np.mean(part_drift**2))
+    if drift_rms > 0:
+        part_drift *= drift_amp / drift_rms
 
     # mix channels, could be remixed with an ecg
-    return emg_amp * part_emg + part_drift + part_noise
+    return part_emg + part_drift + part_noise
