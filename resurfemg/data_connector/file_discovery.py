@@ -7,11 +7,12 @@ Both functions return a DataFrame with one column per folder level, so
 data organised as e.g. ``patient/date/file`` can be tabulated.
 """
 
+import warnings
 from pathlib import Path, PurePath
 
 import pandas as pd
 
-DEFAULT_REGEX = "*"
+DEFAULT_PATTERN = "*"
 
 
 def _check_valid_path(path: str | Path) -> bool:
@@ -40,17 +41,17 @@ def _check_folder_levels(
 
 def find_files(
     base_path: str | Path,
-    file_name_regex: str = DEFAULT_REGEX,
-    extension_regex: str = DEFAULT_REGEX,
+    file_name_pattern: str = DEFAULT_PATTERN,
+    extension_pattern: str | None = None,
     folder_levels: list[str] | str | None = "",
     verbose: bool = True,
+    **kwargs,
 ) -> pd.DataFrame:
     """Find files by name pattern and folder depth.
 
     Searches ``base_path`` recursively for files matching
-    ``<file_name_regex>.<extension_regex>``. Despite the parameter
-    names, the patterns use glob syntax (``*``, ``?``, ``[abc]``), not
-    regular expressions.
+    ``<file_name_pattern>.<extension_pattern>``. Note: The patterns use glob
+    syntax (``*``, ``?``, ``[abc]``), not regular expressions.
 
     If ``folder_levels`` is given, only files exactly that many folders
     below ``base_path`` are kept, and each folder level gets its own
@@ -61,13 +62,13 @@ def find_files(
     ----------
     base_path : str | Path
         Directory to search.
-    file_name_regex : str, optional
+    file_name_pattern : str, optional
         Glob pattern for the file name without extension. Default is
         ``"*"``, any name.
-    extension_regex : str, optional
+    extension_pattern : str | None, optional
         Glob pattern for the extension, without the leading dot.
-        Default is ``"*"``, any extension. Files without an extension
-        are never matched.
+        Default is None, which matches files with any or no
+        extension. An empty string matches files with no extension.
     folder_levels : list[str] | str | None, optional
         Names for the folder levels, e.g. ``["patient", "date"]``. A
         single string names one level. Default is ``""``, any depth;
@@ -75,6 +76,9 @@ def find_files(
     verbose : bool, optional
         If True, print the files left out because of their depth.
         Default is True.
+    kwargs
+        Deprecated keyword arguments: ``file_name_regex`` and
+        ``extension_regex``.
 
     Returns
     -------
@@ -105,7 +109,8 @@ def find_files(
     Tabulate all ``.poly5`` files by patient and date:
 
     >>> find_files(
-    ...     "data", extension_regex="poly5", folder_levels=["patient", "date"]
+    ...     "data", extension_pattern="poly5",
+    ...     folder_levels=["patient", "date"]
     ... )
       patient        date       files
     0     p01  2024-01-10  rec1.poly5
@@ -114,29 +119,54 @@ def find_files(
 
     Find files by name at any depth:
 
-    >>> find_files("data", file_name_regex="rec1")
+    >>> find_files("data", file_name_pattern="rec1")
                            files
     0  p01/2024-01-10/rec1.poly5
     1  p02/2024-02-03/rec1.poly5
 
     Row order follows the file system and may differ.
     """
+    for old, new in (
+        ("file_name_regex", "file_name_pattern"),
+        ("extension_regex", "extension_pattern"),
+    ):
+        if old in kwargs:
+            warnings.warn(
+                f"'{old}' is deprecated; use '{new}' (glob syntax).",
+                FutureWarning,
+                stacklevel=2,
+            )
+    file_name_pattern = kwargs.pop("file_name_regex", file_name_pattern)
+    extension_pattern = kwargs.pop("extension_regex", extension_pattern)
+
+    if kwargs:
+        msg = f"Unexpected keyword arguments: {', '.join(kwargs)}"
+        raise TypeError(msg)
     _check_valid_path(base_path)
 
-    if not isinstance(file_name_regex, str):
-        msg = "file_name_regex should be a str."
+    if not isinstance(file_name_pattern, str):
+        msg = "file_name_pattern should be a str."
         raise TypeError(msg)
 
-    if not isinstance(extension_regex, str):
-        msg = "extension_regex should be a str."
+    if extension_pattern is not None and not isinstance(
+        extension_pattern, str
+    ):
+        msg = "extension_pattern should be a str or None."
         raise TypeError(msg)
 
     folder_levels, depth = _check_folder_levels(folder_levels)
-    folder_levels = [*folder_levels, "files"]
+    columns = [*folder_levels, "files"]
 
-    matching_files = Path(base_path).rglob(
-        file_name_regex + "." + extension_regex
+    glob_pattern = (
+        file_name_pattern
+        if not extension_pattern  # None or ""
+        else f"{file_name_pattern}.{extension_pattern}"
     )
+    matching_files = (
+        path for path in Path(base_path).rglob(glob_pattern) if path.is_file()
+    )
+    if extension_pattern == "":
+        matching_files = (p for p in matching_files if not p.suffix)
 
     files_structure = [
         file_name.relative_to(base_path).parts for file_name in matching_files
@@ -153,9 +183,7 @@ def find_files(
         else:
             non_matching_files_structure.append(file)
 
-    files = pd.DataFrame(
-        matching_files_structure, columns=pd.Index(folder_levels)
-    )
+    files = pd.DataFrame(matching_files_structure, columns=pd.Index(columns))
     if verbose is True and len(non_matching_files_structure) > 0:
         print(
             "These files did not match the provided depth:\n",
@@ -235,7 +263,6 @@ def find_folders(
         folder_levels = ["destination"]
 
     matching_paths = Path(base_path).glob("*/" * max(depth, 1))
-    path_structure = []
     path_structure = [
         path_name.relative_to(base_path).parts for path_name in matching_paths
     ]
