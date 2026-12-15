@@ -41,17 +41,18 @@ def zero_cros_flow(
         direction (first sample after each change).
     """
     flow = np.asarray(flow)
-    zc_candi = np.argwhere(np.diff(np.sign(flow))).flatten() + 1
+    negative = np.signbit(flow)  # 0 counts as non-negative
+    zc_candi = np.flatnonzero(negative[1:] != negative[:-1]) + 1
+    seg_ends = np.append(
+        zc_candi[1:], len(flow)
+    )  # last segment runs to the end
+
     mask_positive = np.zeros_like(zc_candi, dtype=bool)
-    for i, (_zc, _zc_next) in enumerate(
-        zip(zc_candi[:-1], zc_candi[1:], strict=True)  # noqa: RUF007
-    ):
+    for i, (start, end) in enumerate(zip(zc_candi, seg_ends, strict=True)):
         # Check if the maximum flow in the range is above the threshold and if
         # the flow signal is positive at the next sample.
-        _flow_seg = flow[_zc:_zc_next]
-        if np.max(_flow_seg) > flow_threshold and flow[_zc + 1] > 0:
-            mask_positive[i] = True
-
+        nxt = flow[start + 1] if start + 1 < len(flow) else flow[start]
+        mask_positive[i] = nxt > 0 and flow[start:end].max() > flow_threshold
     zc_idxs = zc_candi[mask_positive]
     return zc_idxs, zc_candi
 
@@ -80,10 +81,8 @@ def volume_computation(
       values are median-filtered over 3 consecutive breaths.
     - ``"Last points"``: the samples in the 0.1 s before each index in
       ``zc_idxs``; median-filtered over about 0.1 s worth of samples.
-    - ``"Mask"``: all samples where flow is between -0.01 and 0 and the
-      uncorrected volume is below 0.1, in the units of ``flow`` and
-      volume (e.g. L/s and L); median-filtered over 5 samples.
-      ``zc_idxs`` is not used.
+    - ``"Mask"``: all samples where flow is below 0.01 L/s and the
+      volume is below 0.1 L; median-filtered over 5 samples.
 
     Parameters
     ----------
@@ -116,6 +115,8 @@ def volume_computation(
     ValueError
         If no end-expiratory samples are found, including when
         ``method`` is not one of the options above.
+    ValueError
+        If ``method`` is not one of the options above.
     """
     t = np.asarray(t)
     zc_idxs = np.asarray(zc_idxs)
@@ -139,17 +140,21 @@ def volume_computation(
             np.add.at(delta, zc_start_idxs, 1)  # Increment + 1 at start idxs
             np.add.at(delta, zc_end_idxs, -1)  # Decrement - 1 at end idxs
             end_exp_idxs = np.where(np.cumsum(delta) > 0)[0]
-
-            vol_zc = medfilt(
-                volume_raw[end_exp_idxs], kernel_size=int(0.1 * fs) - 1
-            )
+            kernel_size = int(0.1 * fs) - 1
+            kernel_size += kernel_size % 2 == 0  # Make odd if even
+            vol_zc = medfilt(volume_raw[end_exp_idxs], kernel_size=kernel_size)
         case "Mask":
             # Select the samples where the flow signal is below 0.01 L/s and
             # the raw volume signal is below 0.1 L.
             end_exp_mask = (flow < 0) & (flow > -0.01) & (volume_raw < 0.1)  # noqa: PLR2004
             end_exp_idxs = np.argwhere(end_exp_mask).flatten()
             vol_zc = medfilt(volume_raw[end_exp_idxs], kernel_size=5)
-
+        case _:
+            msg = (
+                f"Invalid method '{method}'. Must be one of "
+                "'Last point', 'Last points' or 'Mask'."
+            )
+            raise ValueError(msg)
     vol_baseline = np.interp(t, t[end_exp_idxs], vol_zc)
     volume = volume_raw - vol_baseline
 
