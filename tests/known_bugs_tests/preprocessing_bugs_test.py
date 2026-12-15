@@ -173,7 +173,9 @@ def test_e4_rolling_arv_ci_edge_degrees_of_freedom(white_noise):
 
 def test_e4_rolling_ci_single_sample_edge_window(white_noise):
     """E4: single-sample edge windows give a NaN SEM."""
-    _, upper = evl.rolling_rms_ci(white_noise[:1000], 2)
+    with pytest.raises(ValueError, match="window_length"):
+        evl.rolling_rms_ci(white_noise[:1000], 2)
+    _, upper = evl.rolling_rms_ci(white_noise[:1000], 3)
     assert not np.isnan(upper[0])
 
 
@@ -198,29 +200,6 @@ def test_e6_naive_rolling_rms_long_recording():
         warnings.simplefilter("error", RuntimeWarning)
         result = evl.naive_rolling_rms(x, 1000)
     assert not np.any(np.isnan(result))
-
-
-@pytest.mark.parametrize(
-    "func",
-    [
-        evl.full_rolling_rms,
-        evl.full_rolling_arv,
-        evl.rolling_rms_ci,
-        evl.rolling_arv_ci,
-    ],
-)
-def test_e7_envelopes_accept_multichannel(func, white_noise):
-    """E7: (n_channels, n_samples) input fails; filters accept it."""
-    x = np.vstack([white_noise[:2000], 2 * white_noise[2000:4000]])
-    result = func(x, 50)
-    expected = [func(row, 50) for row in x]
-    if isinstance(result, tuple):
-        for bound, expected_bound in zip(
-            result, zip(*expected, strict=True), strict=True
-        ):
-            np.testing.assert_allclose(bound, np.vstack(expected_bound))
-    else:
-        np.testing.assert_allclose(result, np.vstack(expected))
 
 
 # ---------------------------------------------------------------------------

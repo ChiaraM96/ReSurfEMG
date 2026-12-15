@@ -13,6 +13,31 @@ from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
 
+def _compute_ci(
+    positive_emg: NDArray[np.float64], window_length: int, alpha: float
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    if window_length < 3:  # noqa: PLR2004
+        msg = (
+            f"window_length must be at least 3 for a confidence interval, "
+            f"got {window_length}."
+        )
+        raise ValueError(msg)
+    rolling = pd.Series(positive_emg).rolling(
+        window=window_length, min_periods=1, center=True
+    )
+    emg_mean = rolling.mean().to_numpy(dtype=np.float64)
+    emg_sem = rolling.sem().to_numpy(dtype=np.float64)
+    confidence_level = 1 - alpha
+    n = rolling.count().to_numpy(dtype=np.float64)
+    lower_ci, upper_ci = stats.t.interval(
+        confidence_level, n - 1, emg_mean, emg_sem
+    )
+    lower_ci = np.asarray(lower_ci, dtype=np.float64)
+    upper_ci = np.asarray(upper_ci, dtype=np.float64)
+
+    return lower_ci, upper_ci
+
+
 def full_rolling_rms(
     emg_clean: ArrayLike, window_length: int
 ) -> NDArray[np.float64]:
@@ -49,12 +74,9 @@ def naive_rolling_rms(
     This function computes a root mean squared envelope over an
     array `emg_clean`.
 
-    The envelope is calculated using a naive approach, which is faster than the
-    full rolling window approach, but may be less accurate as the output is not
-    centered and has no edge handling.
-
-    The output is ``window_length`` samples shorter than the input, and output
-    sample ``k`` covers input samples ``k`` to ``k + window_length - 1``.
+    The envelope is calculated using a naive cumulative sum approach, which is
+    faster than the full rolling window approach, but may be less accurate in
+    long recordings with a large dynamic range.
 
     Parameters
     ----------
@@ -68,7 +90,8 @@ def naive_rolling_rms(
     NDArray[np.float64]
         RMS envelope with ``len(emg_clean) - window_length`` samples.
     """
-    x_c = np.cumsum(abs(np.asarray(emg_clean)) ** 2)
+    emg_sqr = np.asarray(emg_clean, dtype=np.float64) ** 2
+    x_c = np.concatenate(([0.0], np.cumsum(emg_sqr)))
     return np.sqrt(
         (x_c[window_length:] - x_c[:-window_length]) / window_length
     )
@@ -128,26 +151,11 @@ def rolling_rms_ci(
     upper_ci : NDArray[np.float64]
         Upper bound, same length as ``emg_clean``.
     """
-    emg_clean_sqr = pd.Series(np.power(emg_clean, 2))
-    emg_ms = (
-        emg_clean_sqr.rolling(window=window_length, min_periods=1, center=True)
-        .mean()
-        .to_numpy(dtype=np.float64)
-    )
-    emg_sem = (
-        emg_clean_sqr.rolling(window=window_length, min_periods=1, center=True)
-        .sem()
-        .to_numpy(dtype=np.float64)
-    )
-    # Calculate the confidence interval
-    confidence_level = 1 - alpha
-    df = window_length - 1
-    ci = stats.t.interval(confidence_level, df, emg_ms, emg_sem)
+    emg_clean = np.asarray(emg_clean, dtype=np.float64)
+    emg_clean_sqr = np.power(emg_clean, 2)
+    lower_ci, upper_ci = _compute_ci(emg_clean_sqr, window_length, alpha)
 
-    lower_ci = np.sqrt(ci[0])
-    upper_ci = np.sqrt(ci[1])
-
-    return lower_ci, upper_ci
+    return np.sqrt(np.clip(lower_ci, 0, None)), np.sqrt(upper_ci)
 
 
 def rolling_arv_ci(
@@ -177,26 +185,7 @@ def rolling_arv_ci(
         Upper bound, same length as ``emg_clean``.
     """
     emg_clean = np.asarray(emg_clean, dtype=np.float64)
-    emg_clean_abs = pd.Series(np.abs(emg_clean))
-    emg_arv = (
-        emg_clean_abs.rolling(window=window_length, min_periods=1, center=True)
-        .mean()
-        .to_numpy(dtype=np.float64)
-    )
-    emg_sem = (
-        pd.Series(emg_clean)
-        .rolling(window=window_length, min_periods=1, center=True)
-        .sem()
-        .to_numpy(dtype=np.float64)
-    )
-
-    # Calculate the confidence interval
-    confidence_level = 1 - alpha
-    df = window_length - 1
-    lower_ci, upper_ci = stats.t.interval(
-        confidence_level, df, emg_arv, emg_sem
-    )
-    lower_ci = np.asarray(lower_ci, dtype=np.float64)
-    upper_ci = np.asarray(upper_ci, dtype=np.float64)
+    emg_clean_abs = np.abs(emg_clean)
+    lower_ci, upper_ci = _compute_ci(emg_clean_abs, window_length, alpha)
 
     return lower_ci, upper_ci
