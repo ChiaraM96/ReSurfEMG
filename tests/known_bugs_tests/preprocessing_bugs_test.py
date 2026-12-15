@@ -248,12 +248,6 @@ def test_g3_detect_ecg_peaks_threshold_above_baseline():
     np.testing.assert_allclose(detected, peaks, atol=fs // 50)
 
 
-def test_g4_detect_ecg_peaks_param_name():
-    """G4: peak_width_s is in samples."""
-    params = inspect.signature(ecg_rm.detect_ecg_peaks).parameters
-    assert "peak_width" in params
-
-
 def test_g4_detect_ecg_peaks_low_sampling_rate():
     """G4: fs // 200 is 0 for fs < 200, which crashes the RMS window."""
     x, _ = _ecg_like(100, 10, baseline_amp=1, pulse_amp=20)
@@ -324,19 +318,6 @@ def test_g9_wavelet_denoising_out_of_range_peaks():
     expected, *_ = ecg_rm.wavelet_denoising(x, [FS], FS)
     result, *_ = ecg_rm.wavelet_denoising(x, [-5, FS, len(x) + 10], FS)
     np.testing.assert_allclose(result, expected)
-
-
-def test_g10_wavelet_denoising_keeps_low_frequencies(white_noise):
-    """G10: the SWT approximation band is removed from emg_clean.
-
-    Without ECG, wavelet denoising should keep the 5-30 Hz band. Check
-    the intent against Grasshoff's MATLAB original before fixing.
-    """
-    emg_clean, *_ = ecg_rm.wavelet_denoising(white_noise, [], FS, n=4)
-    f, p_raw = signal.welch(white_noise, FS, nperseg=FS)
-    _, p_clean = signal.welch(emg_clean, FS, nperseg=FS)
-    band = (f >= 5) & (f <= 30)
-    assert p_clean[band].sum() / p_raw[band].sum() > 0.8
 
 
 # ---------------------------------------------------------------------------

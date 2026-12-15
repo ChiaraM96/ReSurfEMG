@@ -7,6 +7,8 @@ Detect ECG peaks, then remove them by gating (replacing the samples
 around each peak) or by stationary wavelet denoising.
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pywt
@@ -73,12 +75,12 @@ def detect_ecg_peaks(
         ecg_filt = filt.emg_bandpass_butter(
             ecg_raw, high_pass=1, low_pass=lp_cf, fs_emg=fs
         )
-        ecg_rms = evl.full_rolling_rms(ecg_filt, fs // 200)
+        ecg_rms = evl.full_rolling_rms(ecg_filt, max(10, fs // 200))
     else:
-        ecg_rms = evl.full_rolling_rms(ecg_raw, fs // 200)
+        ecg_rms = evl.full_rolling_rms(ecg_raw, max(10, fs // 200))
     max_ecg_rms = np.percentile(ecg_rms, 99)
     min_ecg_rms = np.percentile(ecg_rms, 1)
-    peak_height = peak_fraction * (max_ecg_rms - min_ecg_rms)
+    peak_height = min_ecg_rms + peak_fraction * (max_ecg_rms - min_ecg_rms)
 
     ecg_peak_idxs, _ = scipy.signal.find_peaks(
         ecg_rms, height=peak_height, width=peak_width_s, distance=peak_distance
@@ -200,38 +202,6 @@ def gating(  # noqa: C901, PLR0915
         emg_raw_gated_base[gate_mask] = np.nan
         return evl.full_rolling_rms(emg_raw_gated_base, gate_width)
 
-    def _find_corresponding_peak(
-        peak_idxs: NDArray[np.intp],
-        gate_idxs: NDArray[np.intp],
-        gate_width: int,
-        max_sample: int,
-    ) -> NDArray[np.intp]:
-        """Find the corresponding peak index for each gated sample index.
-
-        Parameters
-        ----------
-        peak_idxs : NDArray[np.intp]
-            Indices of the detected peaks.
-        gate_idxs : NDArray[np.intp]
-            Indices of the gated samples.
-        gate_width : int
-            The width of the gate.
-        max_sample : int.
-            The maximum sample index (length of the EMG signal).
-
-
-        Returns
-        -------
-        matched_peak : NDArray[np.intp]
-            Position in ``peak_idxs`` of the gate each gated sample belongs to.
-
-        """
-        start_idxs = np.clip(
-            peak_idxs - gate_width // 2 + 1, 0, max_sample
-        ).astype(int)
-        matched_peak = np.searchsorted(start_idxs, gate_idxs, side="right") - 1
-        return np.clip(matched_peak, 0, len(peak_idxs) - 1).astype(int)
-
     def _interp_missing_samples(
         emg_raw_gated: NDArray[np.float64],
         interp_mask: NDArray[np.bool_],
@@ -269,7 +239,7 @@ def gating(  # noqa: C901, PLR0915
         )
         return emg_raw_gated
 
-    def _gate_fill_interpolation(
+    def _gate_fill_interpolation_method_1(
         fill_idxs: NDArray[np.intp],
         emg_raw_gated: NDArray[np.float64],
         gated_idxs: NDArray[np.intp],
@@ -280,6 +250,10 @@ def gating(  # noqa: C901, PLR0915
 
         Fill the gated EMG signal using linear interpolation between the values
         before and after the gate.
+
+        Note: this method does not handle overlapping gates. If gates overlap,
+        the interpolation will be based on the values before and after the
+        overlapping region, which may not be the intended behavior.
 
         Parameters
         ----------
@@ -306,8 +280,8 @@ def gating(  # noqa: C901, PLR0915
 
         # Compute the indices of the samples just before and after each gate
         # window
-        pre_idxs = -gate_width // 2 + peak_idxs
-        post_idxs = gate_width // 2 + peak_idxs + 2
+        pre_idxs = peak_idxs - gate_width // 2 - (gate_width % 2)
+        post_idxs = peak_idxs + gate_width // 2 + 1
         # Check bounds
         pre_in = (pre_idxs >= 0) & (pre_idxs < emg_raw_gated.shape[0])
         post_in = (post_idxs >= 0) & (post_idxs < emg_raw_gated.shape[0])
@@ -322,22 +296,23 @@ def gating(  # noqa: C901, PLR0915
             emg_raw_gated[np.clip(post_idxs, 0, emg_raw_gated.shape[0] - 1)],
             0.0,
         )
+        # Manage the edges
+        pre_val = np.where(pre_in, pre_val, post_val)
+        post_val = np.where(post_in, post_val, pre_val)
 
-        # Find the corresponding peak for each gated index
-        peak_nrs = _find_corresponding_peak(
-            peak_idxs, gated_idxs, gate_width, emg_raw_gated.shape[0]
-        )
         # Calculate the fraction of the gate width for each gated index
-        frac = (gated_idxs - peak_idxs[fill_idxs] + gate_width // 2) / float(
-            gate_width
-        )
+        frac = (gated_idxs - pre_idxs[fill_idxs]) / (post_idxs - pre_idxs)[
+            fill_idxs
+        ]
+
         # Fill the gated EMG signal using linear interpolation
         emg_raw_gated[gated_idxs] = (1.0 - frac) * pre_val[
-            peak_nrs
-        ] + frac * post_val[peak_nrs]
+            fill_idxs
+        ] + frac * post_val[fill_idxs]
         return emg_raw_gated
 
-    def _gate_fill_prior_mean(
+    def _gate_fill_prior_mean_method_2(
+        fill_idxs: NDArray[np.intp],
         emg_raw: NDArray[np.float64],
         emg_raw_gated: NDArray[np.float64],
         gated_idxs: NDArray[np.intp],
@@ -351,6 +326,8 @@ def gating(  # noqa: C901, PLR0915
 
         Parameters
         ----------
+        fill_idxs : NDArray[np.intp]
+            Position in ``peak_idxs`` of the gate each gated sample belongs to.
         emg_raw : NDArray[np.float64]
             The original EMG signal.
         emg_raw_gated : NDArray[np.float64]
@@ -369,24 +346,22 @@ def gating(  # noqa: C901, PLR0915
             The filled EMG signal.
 
         """
-        prior_start_idxs = peak_idxs - (gate_width // 2) * 3
+        gate_starts = peak_idxs + (-gate_width // 2) + 1
+        gate_ends = peak_idxs + gate_width // 2 + 1
+
+        prior_start_idxs = gate_starts - gate_width
         oob = prior_start_idxs < 0
+
         prior_means = _masked_window_means(
             emg_raw, prior_start_idxs, gate_width
         )
-        post_means = _masked_window_means(
-            emg_raw, peak_idxs + gate_width // 2, gate_width
-        )
+        post_means = _masked_window_means(emg_raw, gate_ends, gate_width)
 
         fill_means = np.where(oob, post_means, prior_means)
-        # Find the corresponding peak for each gated index
-        peak_nrs = _find_corresponding_peak(
-            peak_idxs, gated_idxs, gate_width, emg_raw_gated.shape[0]
-        )
-        emg_raw_gated[gated_idxs] = fill_means[peak_nrs]
+        emg_raw_gated[gated_idxs] = fill_means[fill_idxs]
         return emg_raw_gated
 
-    def _gate_fill_rms(
+    def _gate_fill_rms_method_3(
         emg_raw_gated: NDArray[np.float64],
         gate_mask: NDArray[np.bool_],
         gated_idxs: NDArray[np.intp],
@@ -508,16 +483,12 @@ def gating(  # noqa: C901, PLR0915
             max_sample - 1,
         ).astype(int)
 
-        k_end = np.clip(
-            gate_width // 2 + peak_idxs + 1,
-            0,
-            max_sample - 1,
-        ).astype(int)
-
-        delta = np.bincount(k_start, minlength=max_sample) - np.bincount(
-            k_end, minlength=max_sample
+        k_end = np.clip(gate_width // 2 + peak_idxs + 1, 0, max_sample).astype(
+            int
         )
-
+        delta = np.bincount(k_start, minlength=max_sample + 1) - np.bincount(
+            k_end, minlength=max_sample + 1
+        )
         gate_mask = np.cumsum(delta)[:max_sample] > 0
         gated_idxs = np.nonzero(gate_mask)[0]
 
@@ -590,7 +561,7 @@ def gating(  # noqa: C901, PLR0915
 
         # Method 1: Fill with interpolation pre- and post gate sample
         if method == GATE_FILL_INTERP:  # 1
-            return _gate_fill_interpolation(
+            return _gate_fill_interpolation_method_1(
                 fill_idxs=fill_idxs,
                 emg_raw_gated=emg_raw_gated,
                 gated_idxs=gated_idxs,
@@ -603,7 +574,8 @@ def gating(  # noqa: C901, PLR0915
         #         ^               ^- gate start   ^- gate end
         #         - peak - half_gate_width * 3 (replacer)  # noqa: ERA001
         if method == GATE_FILL_PRIOR_MEAN:  # 2
-            return _gate_fill_prior_mean(
+            return _gate_fill_prior_mean_method_2(
+                fill_idxs=fill_idxs,
                 emg_raw=np.asarray(emg_raw),
                 emg_raw_gated=emg_raw_gated,
                 gated_idxs=gated_idxs,
@@ -620,7 +592,7 @@ def gating(  # noqa: C901, PLR0915
             peak_idxs, gate_width, emg_raw_gated.shape[0]
         )
 
-        return _gate_fill_rms(
+        return _gate_fill_rms_method_3(
             emg_raw_gated,
             gate_mask,
             gated_idxs,
@@ -631,12 +603,12 @@ def gating(  # noqa: C901, PLR0915
     raise ValueError(msg)
 
 
-def wavelet_denoising(
+def wavelet_denoising(  # noqa: PLR0915
     emg_raw: ArrayLike,
     ecg_peak_idxs: ArrayLike,
     fs: int,
     hard_thresholding: bool = True,
-    n: int = 4,
+    n: int | None = 4,
     wavelet_type: str = "db2",
     fixed_threshold: float = 4.5,
 ) -> tuple[
@@ -674,8 +646,9 @@ def wavelet_denoising(
         Sampling rate in Hz.
     hard_thresholding : bool, optional
         True for hard thresholding, False for soft. Default is True.
-    n : int, optional
-        Number of decomposition levels. Default is 4.
+    n : int | None, optional
+        Number of decomposition levels. Default is 4. If None, the number of
+        levels is computed from the sampling rate.
     wavelet_type : str, optional
         Wavelet name accepted by :func:`pywt.swt`. Default is ``"db2"``.
     fixed_threshold : float, optional
@@ -690,7 +663,7 @@ def wavelet_denoising(
     wav_dec : NDArray[np.float64]
         SWT coefficients of the zero-padded ``emg_raw``, shape
         ``(n + 1, n_padded)``: detail levels ``n`` down to 1, then the
-        level-1 approximation.
+        level-``n`` approximation.
     thresholds : NDArray[np.float64]
         Threshold per level and sample, shape ``(n + 1, len(emg_raw))``,
         in the same row order as ``wav_dec``. The last row is zero.
@@ -823,8 +796,18 @@ def wavelet_denoising(
             data = np.sign(data) * np.maximum(np.abs(data) - threshold, 0)
         return data
 
+    n = n if n is not None else 4 + max(0, round(np.log2(fs / 1024)))
     ecg_peak_idxs = np.asarray(ecg_peak_idxs, dtype=int)
     emg_raw = np.asarray(emg_raw, dtype=float)
+    in_range = (ecg_peak_idxs >= 0) & (ecg_peak_idxs < len(emg_raw))
+    ecg_peak_idxs = ecg_peak_idxs[in_range]
+    if not in_range.all():
+        warnings.warn(
+            f"{np.count_nonzero(~in_range)} ECG peak indices outside "
+            f"[0, {len(emg_raw)}) were ignored.",
+            UserWarning,
+            stacklevel=2,
+        )
     # Calculate gate windows
     r_peak_bool = np.zeros(emg_raw.shape, dtype=np.bool_)
     r_peak_bool[ecg_peak_idxs] = 1
@@ -845,14 +828,14 @@ def wavelet_denoising(
     wav_dec_unpacked = np.array(
         [[subband[0], subband[1]] for subband in wav_dec]
     )
-    swc = np.vstack((wav_dec_unpacked[:, 1, :], wav_dec_unpacked[n - 1, 0, :]))
+    swc = np.vstack((wav_dec_unpacked[:, 1, :], wav_dec_unpacked[0, 0, :]))
 
     # Gate out R-peaks in wavelet subbands
     wav_dec_gated = np.array(swc)
     wav_dec_gated[:, gate_bool_array == 1] = np.nan
 
     # Custom threshold coefficients
-    window_length = 15 * fs
+    window_length = min(15 * fs, len(emg_raw))
     s = estimate_noise(wav_dec_gated[:-1], window_length)
 
     thresholds = np.zeros_like(swc)
