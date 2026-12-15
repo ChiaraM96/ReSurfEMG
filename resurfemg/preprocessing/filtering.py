@@ -57,11 +57,11 @@ def emg_bandpass_butter(
 
 
 def emg_lowpass_butter(
-    emg_raw: np.ndarray,
+    emg_raw: ArrayLike,
     low_pass: float,
     fs_emg: int,
     order: int = 3,
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Low-pass filter an EMG signal with a zero-phase Butterworth filter.
 
     The filter is applied forward and backward
@@ -96,11 +96,11 @@ def emg_lowpass_butter(
 
 
 def emg_highpass_butter(
-    emg_raw: np.ndarray,
+    emg_raw: ArrayLike,
     high_pass: float,
     fs_emg: int,
     order: int = 3,
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """High-pass filter an EMG signal with a zero-phase Butterworth filter.
 
     The filter is applied forward and backward
@@ -135,8 +135,8 @@ def emg_highpass_butter(
 
 
 def notch_filter(
-    emg_raw: np.ndarray, f_notch: float, fs_emg: int, q: float
-) -> np.ndarray:
+    emg_raw: ArrayLike, f_notch: float, fs_emg: int, q: float
+) -> NDArray[np.float64]:
     """Remove a narrow frequency band with a zero-phase notch filter.
 
     Designs a second-order IIR notch with :func:`scipy.signal.iirnotch`
@@ -167,9 +167,9 @@ def notch_filter(
 
 
 def compute_power_loss(
-    signal_original: np.ndarray,
+    signal_original: ArrayLike,
     fs_original: int,
-    signal_processed: np.ndarray,
+    signal_processed: ArrayLike,
     fs_processed: int,
     n_segment: int | None = None,
     percent_overlap: float = 25,
@@ -205,32 +205,23 @@ def compute_power_loss(
     if n_segment is None:
         n_segment = fs_original // 2
 
-    # TODO: bug fix
-    # the overlap is computed from fs_original rather than n_segment
-    noverlap = int(percent_overlap / 100 * fs_original)
-
-    # TODO: bug fix
-    # Signal.welch returns (freqs, psd), and the code sums the whole tuple,
-    # so the frequency axis dominates.
+    noverlap = int(percent_overlap / 100 * n_segment)
 
     # power spectrum density of the original and
     # processed signals using Welch method
-    pxx_den_orig = signal.welch(  # as per Lu et al. 2009
+    _, pxx_den_orig = signal.welch(  # as per Lu et al. 2009
         signal_original,
         fs_original,
         nperseg=n_segment,
         noverlap=noverlap,
     )
-    pxx_den_processed = signal.welch(
+    _, pxx_den_processed = signal.welch(
         signal_processed,
         fs_processed,
         nperseg=n_segment,
         noverlap=noverlap,
     )
-    # TODO: bug fix
-    # with different sampling rates the two PSD sums aren't comparable,
-    # because the bin widths differ.
-    # TODO: bug fix
-    # the ratio is inverted, so a real power loss would come out negative.
-    # compute the percentage of power loss
-    return 100 * (1 - (np.sum(pxx_den_orig) / np.sum(pxx_den_processed)))
+
+    processed = np.sum(pxx_den_processed) * fs_processed / n_segment
+    original = np.sum(pxx_den_orig) * fs_original / n_segment
+    return 100 * (1 - (processed / original))
